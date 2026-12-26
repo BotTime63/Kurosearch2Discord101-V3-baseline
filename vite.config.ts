@@ -23,7 +23,7 @@ export default defineConfig(({ mode }) => {
 			sveltekit({
 				adapter: adapterStatic({ strict: true }),
 				paths: {
-					base: '/Kurosearch2Discord101'
+					base: '/Kurosearch2Discord101-V3-baseline'
 				},
 				appDir: 'app',
 				version: {
