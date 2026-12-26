@@ -4,6 +4,6 @@
 
 Link: Visit my Kurosearch 2 Discord101 V3 baseline project
 
-https://github.com/BotTime63/Kurosearch2Discord101-V3-baseline
+https://bottime63.github.io/Kurosearch2Discord101-V3-baseline/
 
-https://github.com/BotTime63/Kurosearch2Discord101-V3-baseline https://github.com/BotTime63/Kurosearch2Discord101-V3-baseline https://github.com/BotTime63/Kurosearch2Discord101-V3-baseline or Visit my Kurosearch 2 Discord101 V3 baseline project Visit my Kurosearch 2 Discord101 V3 baseline project Visit my Kurosearch 2 Discord101 V3 baseline project
+https://bottime63.github.io/Kurosearch2Discord101-V3-baseline/ https://bottime63.github.io/Kurosearch2Discord101-V3-baseline/ https://bottime63.github.io/Kurosearch2Discord101-V3-baseline/ or Visit my Kurosearch 2 Discord101 V3 baseline project Visit my Kurosearch 2 Discord101 V3 baseline project Visit my Kurosearch 2 Discord101 V3 baseline project
