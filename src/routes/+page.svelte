@@ -1,4 +1,4 @@
-
+```svelte
 <script lang="ts">
 	import LayoutMobile from '#lib/components/kurosearch/layout-mobile/LayoutMobile.svelte';
 	import { keybindsVideo } from '#lib/logic/keybinds/keyboard-utils';
@@ -225,6 +225,13 @@
 			</button>
 		</div>
 
+		<a
+			class="new-site-button"
+			href="/Kurosearch2Discord101-V3-baseline/new/"
+		>
+			✨ Try the New Kurosearch
+		</a>
+
 		{#if actionMessage}
 			<p class="action-message" aria-live="polite">{actionMessage}</p>
 		{/if}
@@ -363,6 +370,25 @@
 		outline-offset: 2px;
 	}
 
+	.new-site-button {
+		display: block;
+		width: 100%;
+		max-width: 560px;
+		box-sizing: border-box;
+		padding: 12px;
+		border: 1px solid var(--accent);
+		border-radius: var(--border-radius-small);
+		background: var(--background-1);
+		color: var(--text);
+		font-weight: 600;
+		text-align: center;
+		text-decoration: none;
+	}
+
+	.new-site-button:hover {
+		background: var(--background-2);
+	}
+
 	.action-message {
 		width: 100%;
 		max-width: 560px;
@@ -472,3 +498,4 @@
 		}
 	}
 </style>
+```
