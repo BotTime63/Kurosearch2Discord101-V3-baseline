@@ -5,6 +5,8 @@ let githubToken: string | null = null;
 
 const TOKEN_STORAGE_KEY = 'kurosearch_github_token';
 
+const GITHUB_REPOSITORY = 'BotTime63/Kurosearch2Discord101-V3-baseline';
+
 type FavouriteOperation = 'add' | 'remove';
 
 type FavouritePost = Pick<
@@ -53,7 +55,7 @@ async function dispatchWorkflow(
 	if (!token) return false;
 
 	const response = await fetch(
-		`https://api.github.com/repos/BotTime63/Kurosearch2Discord101/actions/workflows/${workflow}/dispatches`,
+		`https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches`,
 		{
 			method: 'POST',
 			headers: {
