@@ -9,6 +9,11 @@ export type KurosearchLibraryCollection = 'saved_searches' | 'supertags';
 
 export type CloudSupertag = kurosearch.Supertag & {
 	id: string;
+	sort: SortData;
+	filter: FilterData;
+	blocked_content: Record<string, boolean>;
+	created_at?: string;
+	updated_at?: string;
 };
 
 export type CloudSavedSearch = {
