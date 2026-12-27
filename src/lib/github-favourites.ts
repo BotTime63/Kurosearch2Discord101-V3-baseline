@@ -21,16 +21,66 @@ type FavouritePost = Pick<
 	| 'tags'
 >;
 
+function getStoredToken(): string | null {
+	if (typeof window === 'undefined') return null;
+
+	try {
+		return localStorage.getItem(TOKEN_STORAGE_KEY);
+	} catch (error) {
+		console.error('Could not access local token storage:', error);
+		return null;
+	}
+}
+
+export function hasGitHubToken(): boolean {
+	return Boolean(githubToken || getStoredToken());
+}
+
+export function saveGitHubToken(token: string): boolean {
+	const cleanedToken = token.trim();
+
+	if (!cleanedToken || typeof window === 'undefined') {
+		return false;
+	}
+
+	try {
+		localStorage.setItem(TOKEN_STORAGE_KEY, cleanedToken);
+
+		// Remove the old temporary session-based copy.
+		sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+
+		githubToken = cleanedToken;
+		return true;
+	} catch (error) {
+		console.error('Could not save GitHub token:', error);
+		return false;
+	}
+}
+
+export function clearGitHubToken(): void {
+	githubToken = null;
+
+	if (typeof window === 'undefined') return;
+
+	try {
+		localStorage.removeItem(TOKEN_STORAGE_KEY);
+		sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+	} catch (error) {
+		console.error('Could not remove GitHub token:', error);
+	}
+}
+
 async function getGitHubToken(): Promise<string | null> {
 	if (githubToken) return githubToken;
 
-	// Reuse the token during this browser tab's session.
-	const savedToken = sessionStorage.getItem(TOKEN_STORAGE_KEY);
+	const savedToken = getStoredToken();
 
 	if (savedToken) {
 		githubToken = savedToken;
 		return githubToken;
 	}
+
+	if (typeof window === 'undefined') return null;
 
 	const enteredToken = window.prompt(
 		'Enter your GitHub fine-grained Personal Access Token:'
@@ -38,12 +88,19 @@ async function getGitHubToken(): Promise<string | null> {
 
 	if (!enteredToken?.trim()) return null;
 
-	githubToken = enteredToken.trim();
-
-	// Keep it available after page reloads in this tab.
-	sessionStorage.setItem(TOKEN_STORAGE_KEY, githubToken);
+	if (!saveGitHubToken(enteredToken)) {
+		window.alert(
+			'Could not save your GitHub token on this device. Please check your browser storage settings.'
+		);
+		return null;
+	}
 
 	return githubToken;
+}
+
+// Call this when the website opens to request authentication immediately.
+export async function requestGitHubToken(): Promise<boolean> {
+	return Boolean(await getGitHubToken());
 }
 
 // Exported so other Kurosearch features can reuse the same GitHub connection.
@@ -77,8 +134,7 @@ export async function dispatchWorkflow(
 	const errorMessage = await response.text();
 
 	if (response.status === 401 || response.status === 403) {
-		githubToken = null;
-		sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+		clearGitHubToken();
 	}
 
 	console.error(
