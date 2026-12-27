@@ -27,10 +27,9 @@
 	import { favouritePostsStore } from '#lib/store/favourite-posts.state.svelte';
 	import {
 		triggerDiscordSend,
-		syncFavouriteWithGitHub
+		syncFavouriteWithGitHub,
+		requestGitHubToken
 	} from '#lib/github-favourites';
-
-	import { onMount as onMountSvelte } from 'svelte';
 
 	type DiscordStatus = {
 		status: 'idle' | 'running' | 'success' | 'failure';
@@ -169,6 +168,9 @@
 	};
 
 	onMount(() => {
+		// Request GitHub authentication immediately when the page opens.
+		void requestGitHubToken();
+
 		if (results.value.postCount === 0) {
 			getFirstPage();
 		}
