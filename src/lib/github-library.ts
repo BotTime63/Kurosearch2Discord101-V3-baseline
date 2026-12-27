@@ -1,17 +1,62 @@
 
 import { dispatchWorkflow } from './github-favourites';
+import type { FilterData, SortData } from '#lib/store';
+
+const LIBRARY_URL =
+	'https://raw.githubusercontent.com/BotTime63/Kurosearch2Discord101-V3-baseline/main/data/saved-searches.json';
 
 export type KurosearchLibraryCollection = 'saved_searches' | 'supertags';
+
+export type CloudSupertag = kurosearch.Supertag & {
+	id: string;
+};
+
+export type CloudSavedSearch = {
+	id: string;
+	name: string;
+	description?: string;
+	active_tags: kurosearch.ModifiedTag[];
+	active_supertags: kurosearch.Supertag[];
+	sort: SortData;
+	filter: FilterData;
+	blocked_content: Record<string, boolean>;
+	created_at?: string;
+	updated_at?: string;
+};
+
+export type KurosearchLibrary = {
+	version: number;
+	saved_searches: CloudSavedSearch[];
+	supertags: CloudSupertag[];
+};
+
+export async function loadKurosearchLibrary(): Promise<KurosearchLibrary> {
+	const response = await fetch(`${LIBRARY_URL}?t=${Date.now()}`, {
+		cache: 'no-store'
+	});
+
+	if (!response.ok) {
+		throw new Error(`Could not load Kurosearch Library (${response.status}).`);
+	}
+
+	const data = await response.json();
+
+	return {
+		version: data.version ?? 1,
+		saved_searches: Array.isArray(data.saved_searches)
+			? data.saved_searches
+			: [],
+		supertags: Array.isArray(data.supertags)
+			? data.supertags
+			: []
+	};
+}
 
 export type KurosearchLibraryItem = {
 	id: string;
 	[key: string]: unknown;
 };
 
-/**
- * Save a search or supertag to the shared GitHub library.
- * Existing IDs are updated; new IDs are added.
- */
 export async function saveLibraryItem(
 	collection: KurosearchLibraryCollection,
 	item: KurosearchLibraryItem
@@ -29,9 +74,6 @@ export async function saveLibraryItem(
 	});
 }
 
-/**
- * Delete a search or supertag from the shared GitHub library.
- */
 export async function deleteLibraryItem(
 	collection: KurosearchLibraryCollection,
 	itemId: string
