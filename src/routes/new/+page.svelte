@@ -5,14 +5,10 @@
 	import { getFirstPage } from '#lib/logic/search.svelte';
 	import { onMount } from 'svelte';
 	import LynxMain from '../LynxMain.svelte';
+
 	import {
 		pageNavigationEnabled,
-		results,
-		activeTags,
-		activeSupertags,
-		sort,
-		filter,
-		blockedContent
+		results
 	} from '#lib/store';
 
 	import ResultHeader from '#lib/components/kurosearch/results/ResultHeader.svelte';
@@ -26,11 +22,15 @@
 	import { activateSuggestion, fetchCombinedSuggestions } from '#lib/logic/suggestions.svelte';
 	import Loading from '#lib/components/kurosearch/loading/Loading.svelte';
 
+	import CloudSavedSearches from '#lib/components/kurosearch/CloudSavedSearches.svelte';
+
 	import { favouritePostsStore } from '#lib/store/favourite-posts.state.svelte';
 	import {
 		triggerDiscordSend,
 		syncFavouriteWithGitHub
 	} from '#lib/github-favourites';
+
+	import { onMount as onMountSvelte } from 'svelte';
 
 	type DiscordStatus = {
 		status: 'idle' | 'running' | 'success' | 'failure';
@@ -41,18 +41,6 @@
 		failed_post_id: number | null;
 		completed_posts: number;
 	};
-
-	type SavedSearch = {
-		id: string;
-		name: string;
-		tags: typeof activeTags.value;
-		supertags: typeof activeSupertags.value;
-		sort: typeof sort.value;
-		filter: typeof filter.value;
-		blockedContent: typeof blockedContent.value;
-	};
-
-	const SAVED_SEARCHES_KEY = 'kurosearch_saved_searches_v1';
 
 	const defaultDiscordStatus: DiscordStatus = {
 		status: 'idle',
@@ -72,11 +60,7 @@
 	let actionMessage = $state('');
 
 	let showFavourites = $state(false);
-	let showSaveSearch = $state(false);
 	let showSavedSearches = $state(false);
-
-	let saveSearchName = $state('');
-	let savedSearches = $state<SavedSearch[]>([]);
 
 	const discordStatusUrl =
 		'https://raw.githubusercontent.com/BotTime63/Kurosearch2Discord101-V3-baseline/main/data/discord-status.json';
@@ -176,55 +160,6 @@
 		}
 	};
 
-	const persistSavedSearches = () => {
-		localStorage.setItem(SAVED_SEARCHES_KEY, JSON.stringify(savedSearches));
-	};
-
-	const saveCurrentSearch = () => {
-		const name = saveSearchName.trim();
-
-		if (!name) {
-			actionMessage = 'Give your saved search a name first.';
-			return;
-		}
-
-		const saved: SavedSearch = {
-			id: String(Date.now()),
-			name,
-			tags: JSON.parse(JSON.stringify(activeTags.value)),
-			supertags: JSON.parse(JSON.stringify(activeSupertags.value)),
-			sort: JSON.parse(JSON.stringify(sort.value)),
-			filter: JSON.parse(JSON.stringify(filter.value)),
-			blockedContent: JSON.parse(JSON.stringify(blockedContent.value))
-		};
-
-		savedSearches = [...savedSearches, saved];
-		persistSavedSearches();
-
-		saveSearchName = '';
-		showSaveSearch = false;
-		actionMessage = `Saved search "${name}".`;
-	};
-
-	const loadSavedSearch = (saved: SavedSearch) => {
-		activeTags.value = JSON.parse(JSON.stringify(saved.tags));
-		activeSupertags.value = JSON.parse(JSON.stringify(saved.supertags));
-		sort.value = JSON.parse(JSON.stringify(saved.sort));
-		filter.value = JSON.parse(JSON.stringify(saved.filter));
-		blockedContent.value = JSON.parse(JSON.stringify(saved.blockedContent));
-
-		showSavedSearches = false;
-		actionMessage = `Loaded "${saved.name}".`;
-
-		void getFirstPage();
-	};
-
-	const deleteSavedSearch = (id: string) => {
-		savedSearches = savedSearches.filter((saved) => saved.id !== id);
-		persistSavedSearches();
-		actionMessage = 'Saved search deleted.';
-	};
-
 	const onkeydown = (event: KeyboardEvent) => {
 		if (keybindSearch(event)) {
 			getFirstPage();
@@ -234,17 +169,6 @@
 	};
 
 	onMount(() => {
-		try {
-			const stored = localStorage.getItem(SAVED_SEARCHES_KEY);
-
-			if (stored) {
-				savedSearches = JSON.parse(stored);
-			}
-		} catch (error) {
-			console.error('Could not load saved searches:', error);
-			savedSearches = [];
-		}
-
 		if (results.value.postCount === 0) {
 			getFirstPage();
 		}
@@ -317,7 +241,6 @@
 				onclick={() => {
 					showFavourites = !showFavourites;
 					showSavedSearches = false;
-					showSaveSearch = false;
 				}}
 			>
 				<span class="codicon codicon-star" aria-hidden="true"></span>
@@ -327,89 +250,19 @@
 			<button
 				class="utility-button"
 				type="button"
-				aria-expanded={showSaveSearch}
-				onclick={() => {
-					showSaveSearch = !showSaveSearch;
-					showFavourites = false;
-					showSavedSearches = false;
-				}}
-			>
-				<span class="codicon codicon-save" aria-hidden="true"></span>
-				Save search
-			</button>
-
-			<button
-				class="utility-button"
-				type="button"
 				aria-expanded={showSavedSearches}
 				onclick={() => {
 					showSavedSearches = !showSavedSearches;
 					showFavourites = false;
-					showSaveSearch = false;
 				}}
 			>
 				<span class="codicon codicon-folder-opened" aria-hidden="true"></span>
-				Saved ({savedSearches.length})
+				Cloud Saved Searches
 			</button>
 		</div>
 
-		{#if showSaveSearch}
-			<div class="feature-panel">
-				<strong>Save current search</strong>
-				<p>Save your current tags, sorting and filters for later.</p>
-
-				<div class="save-search-controls">
-					<input
-						bind:value={saveSearchName}
-						placeholder="Name this search..."
-						maxlength="60"
-						aria-label="Saved search name"
-					/>
-
-					<button
-						class="panel-button primary"
-						type="button"
-						onclick={saveCurrentSearch}
-					>
-						Save
-					</button>
-				</div>
-			</div>
-		{/if}
-
 		{#if showSavedSearches}
-			<div class="feature-panel">
-				<strong>Your saved searches</strong>
-
-				{#if savedSearches.length === 0}
-					<p>You haven't saved any searches yet.</p>
-				{:else}
-					<div class="saved-search-list">
-						{#each savedSearches as saved (saved.id)}
-							<div class="saved-search-item">
-								<button
-									class="saved-search-load"
-									type="button"
-									onclick={() => loadSavedSearch(saved)}
-								>
-									<span class="codicon codicon-search" aria-hidden="true"></span>
-									<span>{saved.name}</span>
-								</button>
-
-								<button
-									class="delete-button"
-									type="button"
-									title="Delete saved search"
-									aria-label={`Delete ${saved.name}`}
-									onclick={() => deleteSavedSearch(saved.id)}
-								>
-									<span class="codicon codicon-trash" aria-hidden="true"></span>
-								</button>
-							</div>
-						{/each}
-					</div>
-				{/if}
-			</div>
+			<CloudSavedSearches />
 		{/if}
 
 		{#if showFavourites}
@@ -591,7 +444,6 @@
 
 	.quick-action:focus-visible,
 	.utility-button:focus-visible,
-	.panel-button:focus-visible,
 	.refresh-status:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
@@ -622,7 +474,6 @@
 	}
 
 	.utility-button:hover,
-	.panel-button:hover,
 	.refresh-status:hover {
 		background: var(--background-2);
 	}
@@ -648,93 +499,6 @@
 	.feature-panel p {
 		margin: 6px 0;
 		opacity: 0.8;
-	}
-
-	.save-search-controls {
-		display: flex;
-		gap: 8px;
-		margin-top: 10px;
-	}
-
-	.save-search-controls input {
-		flex: 1;
-		min-width: 0;
-		min-height: 42px;
-		box-sizing: border-box;
-		padding: 8px 10px;
-		border: 1px solid var(--background-2);
-		border-radius: var(--border-radius-small);
-		background: var(--background);
-		color: var(--text);
-		font-size: 16px;
-	}
-
-	.panel-button {
-		min-height: 42px;
-		padding: 8px 14px;
-		border: 1px solid var(--background-2);
-		border-radius: var(--border-radius-small);
-		background: var(--background-2);
-		color: var(--text);
-		cursor: pointer;
-	}
-
-	.panel-button.primary {
-		border-color: var(--accent);
-		background: var(--accent);
-		color: white;
-		font-weight: 600;
-	}
-
-	.saved-search-list {
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-	}
-
-	.saved-search-item {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		min-width: 0;
-	}
-
-	.saved-search-load {
-		display: flex;
-		flex: 1;
-		align-items: center;
-		gap: 9px;
-		min-width: 0;
-		min-height: 42px;
-		padding: 8px 10px;
-		border: 1px solid var(--background-2);
-		border-radius: var(--border-radius-small);
-		background: var(--background);
-		color: var(--text);
-		text-align: left;
-		cursor: pointer;
-	}
-
-	.saved-search-load span:last-child {
-		overflow-wrap: anywhere;
-	}
-
-	.delete-button {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		flex: 0 0 42px;
-		width: 42px;
-		height: 42px;
-		border: 1px solid var(--background-2);
-		border-radius: var(--border-radius-small);
-		background: var(--background);
-		color: var(--text);
-		cursor: pointer;
-	}
-
-	.delete-button:hover {
-		color: #d34b4b;
 	}
 
 	.favourites-grid {
