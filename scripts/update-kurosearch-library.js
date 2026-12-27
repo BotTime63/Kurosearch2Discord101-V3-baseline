@@ -1,7 +1,7 @@
 
-const fs = require('fs');
-const path = require('path');
-const { execFileSync } = require('child_process');
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 const DATA_FILE = path.join(process.cwd(), 'data', 'saved-searches.json');
 
