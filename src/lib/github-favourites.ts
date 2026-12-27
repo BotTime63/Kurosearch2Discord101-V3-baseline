@@ -46,7 +46,8 @@ async function getGitHubToken(): Promise<string | null> {
 	return githubToken;
 }
 
-async function dispatchWorkflow(
+// Exported so other Kurosearch features can reuse the same GitHub connection.
+export async function dispatchWorkflow(
 	workflow: string,
 	inputs: Record<string, string> = {}
 ): Promise<boolean> {
