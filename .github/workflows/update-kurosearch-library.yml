@@ -1,0 +1,59 @@
+
+name: Update Kurosearch Library
+
+on:
+  workflow_dispatch:
+    inputs:
+      collection:
+        description: Which collection to update
+        required: true
+        type: choice
+        options:
+          - saved_searches
+          - supertags
+      operation:
+        description: Save or delete an item
+        required: true
+        type: choice
+        options:
+          - save
+          - delete
+      item_id:
+        description: Unique ID of the item
+        required: true
+        type: string
+      item_json:
+        description: Complete item as JSON (required for save)
+        required: false
+        default: '{}'
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kurosearch-library-main
+  cancel-in-progress: false
+
+jobs:
+  update-library:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Update Kurosearch Library
+        run: node scripts/update-kurosearch-library.js
+        env:
+          COLLECTION: ${{ inputs.collection }}
+          OPERATION: ${{ inputs.operation }}
+          ITEM_ID: ${{ inputs.item_id }}
+          ITEM_JSON: ${{ inputs.item_json }}
