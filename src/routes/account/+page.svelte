@@ -1,5 +1,6 @@
 
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import '#lib/logic/firebase/firebase';
 
 	import { resolve } from '$app/paths';
@@ -20,15 +21,119 @@
 	import firebaseLoggedIn from '#lib/store/firebase-login-store';
 	import { StorageKey } from '#lib/store/storage-keys';
 	import { semiPersistentStorage } from '#lib/store/generic/storage-semi.svelte';
-	import { blockedContent, resultColumns, supertags, theme } from '#lib/store';
+	import {
+		activeTags,
+		activeSupertags,
+		blockedContent,
+		filter,
+		resultColumns,
+		sort,
+		supertags,
+		theme
+	} from '#lib/store';
 	import { removeByName, setByName } from '#lib/logic/array-ops';
 	import EditSupertagDialog from '#lib/components/kurosearch/dialog-edit-supertag/EditSupertagDialog.svelte';
 	import ApiCredentialInput from '../preferences/ApiCredentialInput.svelte';
 	import { parseNumber } from '#lib/store/persistent.state.svelte';
+	import {
+		loadKurosearchLibrary,
+		deleteLibraryItem,
+		type CloudSupertag
+	} from '#lib/github-library';
+	import { getFirstPage } from '#lib/logic/search.svelte';
 
 	let showEditDialog = $state(false);
 	let showDeleteDialog = $state(false);
 	let selectedSupertag = $state<kurosearch.Supertag | undefined>();
+
+	let cloudSupertags = $state<CloudSupertag[]>([]);
+	let cloudLibraryLoading = $state(false);
+	let cloudLibraryStatus = $state<string | undefined>(undefined);
+	let cloudLibraryError = $state<string | undefined>(undefined);
+	let selectedCloudSupertag = $state<CloudSupertag | undefined>(undefined);
+	let showCloudSupertagDeleteDialog = $state(false);
+
+	const refreshCloudSupertags = async () => {
+		cloudLibraryLoading = true;
+		cloudLibraryError = undefined;
+
+		try {
+			const library = await loadKurosearchLibrary();
+			cloudSupertags = library.supertags;
+			cloudLibraryStatus = `Loaded ${cloudSupertags.length} Cloud Supertag(s).`;
+		} catch (error) {
+			cloudLibraryError =
+				error instanceof Error ? error.message : 'Could not load Cloud Supertags.';
+		} finally {
+			cloudLibraryLoading = false;
+		}
+	};
+
+	const loadCloudSupertag = async (cloudSupertag: CloudSupertag) => {
+		cloudLibraryError = undefined;
+		cloudLibraryStatus = undefined;
+
+		try {
+			// Restore the saved Supertag and its search configuration.
+			activeTags.reset();
+			activeSupertags.value = [
+				{
+					name: cloudSupertag.name,
+					description: cloudSupertag.description,
+					tags: cloudSupertag.tags
+				}
+			];
+
+			sort.value = { ...cloudSupertag.sort };
+			filter.value = { ...cloudSupertag.filter };
+			blockedContent.value = { ...cloudSupertag.blocked_content };
+
+			// Run the restored search from the beginning.
+			await getFirstPage();
+
+			cloudLibraryStatus = `Loaded "${cloudSupertag.name}".`;
+		} catch (error) {
+			cloudLibraryError =
+				error instanceof Error ? error.message : 'Could not load this Cloud Supertag.';
+		}
+	};
+
+	const confirmDeleteCloudSupertag = (cloudSupertag: CloudSupertag) => {
+		selectedCloudSupertag = cloudSupertag;
+		showCloudSupertagDeleteDialog = true;
+	};
+
+	const deleteCloudSupertag = async () => {
+		if (!selectedCloudSupertag) return;
+
+		cloudLibraryError = undefined;
+		cloudLibraryStatus = undefined;
+
+		try {
+			const deleted = await deleteLibraryItem(
+				'supertags',
+				selectedCloudSupertag.id
+			);
+
+			if (!deleted) {
+				throw new Error('GitHub did not accept the delete request.');
+			}
+
+			cloudLibraryStatus = `Delete requested for "${selectedCloudSupertag.name}".`;
+			selectedCloudSupertag = undefined;
+
+			// GitHub Actions needs a moment to update the JSON file.
+			await new Promise((resolve) => setTimeout(resolve, 5000));
+			await refreshCloudSupertags();
+		} catch (error) {
+			cloudLibraryError =
+				error instanceof Error ? error.message : 'Could not delete this Cloud Supertag.';
+		}
+	};
+
+	onMount(() => {
+		void refreshCloudSupertags();
+	});
 
 	const getSettingsObject = (): SettingsObject =>
 		buildSettingsObject(supertags.value, favouritePostsStore.posts);
@@ -223,6 +328,7 @@
 			</a>
 		</span>
 	</Preference>
+
 	<Preference
 		title="Supertags"
 		description="Supertags are groups of tags that you can create to organize your searches. Can be created from main search page."
@@ -236,6 +342,7 @@
 				NOTE: If you had supertags before, please try signing in with Google below and loading them.
 			</p>
 		{/if}
+
 		<ul>
 			{#each supertags.value as supertag (supertag.name)}
 				<Supertag
@@ -279,6 +386,74 @@
 			}}
 		/>
 	</Preference>
+
+	<Preference
+		title="Cloud Supertags"
+		description="Supertags saved in your shared GitHub library. These are available whenever you open Kurosearch."
+	>
+		<div class="cloud-library-heading">
+			<strong>{cloudSupertags.length} saved</strong>
+			<TextButton
+				class="mixin-primary"
+				title="Refresh Cloud Supertags"
+				onclick={refreshCloudSupertags}
+				disabled={cloudLibraryLoading}
+			>
+				{cloudLibraryLoading ? 'Refreshing...' : 'Refresh'}
+			</TextButton>
+		</div>
+
+		{#if cloudLibraryLoading && cloudSupertags.length === 0}
+			<p>Loading Cloud Supertags...</p>
+		{:else if cloudSupertags.length === 0 && !cloudLibraryError}
+			<p>No Cloud Supertags found yet.</p>
+		{/if}
+
+		{#each cloudSupertags as cloudSupertag (cloudSupertag.id)}
+			<div class="cloud-supertag">
+				<div class="cloud-supertag-info">
+					<strong>{cloudSupertag.name}</strong>
+					<small>{cloudSupertag.tags.length} tags</small>
+					{#if cloudSupertag.description}
+						<span>{cloudSupertag.description}</span>
+					{/if}
+				</div>
+
+				<div class="cloud-supertag-actions">
+					<TextButton
+						class="mixin-primary"
+						title="Load this Cloud Supertag and restore its search settings."
+						onclick={() => loadCloudSupertag(cloudSupertag)}
+					>
+						Load
+					</TextButton>
+					<TextButton
+						class="mixin-accent"
+						title="Delete this Cloud Supertag from GitHub."
+						onclick={() => confirmDeleteCloudSupertag(cloudSupertag)}
+					>
+						Delete
+					</TextButton>
+				</div>
+			</div>
+		{/each}
+
+		{#if cloudLibraryStatus}
+			<p class="cloud-status">{cloudLibraryStatus}</p>
+		{/if}
+		{#if cloudLibraryError}
+			<p class="cloud-error">{cloudLibraryError}</p>
+		{/if}
+	</Preference>
+
+	<ConfirmDialog
+		bind:open={showCloudSupertagDeleteDialog}
+		title="Delete Cloud Supertag"
+		warning="This will permanently delete this Cloud Supertag from your GitHub library. Your local Supertag will not be affected."
+		labelConfirm="Yes, delete it."
+		labelCancel="Cancel"
+		onconfirm={deleteCloudSupertag}
+	/>
 
 	<Preference
 		title="Import/Export Current Settings"
@@ -337,7 +512,6 @@
 					title="Load Settings"
 					onclick={() => {
 						resetCloudMessages();
-
 						showCloudPullDialog = true;
 					}}
 				>
@@ -348,7 +522,6 @@
 					title="Save settings"
 					onclick={() => {
 						resetCloudMessages();
-
 						showCloudPushDialog = true;
 					}}
 				>
@@ -463,9 +636,43 @@
 		gap: 8px;
 	}
 
-	.codicon::before {
-		vertical-align: text-bottom;
-		margin-right: var(--small-gap);
+	.cloud-library-heading {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		margin-bottom: var(--grid-gap);
+	}
+
+	.cloud-supertag {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding-block: var(--grid-gap);
+		border-bottom: 1px solid var(--background-2);
+	}
+
+	.cloud-supertag-info {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		min-width: 0;
+	}
+
+	.cloud-supertag-info small {
+		color: var(--foreground-2);
+	}
+
+	.cloud-supertag-info span {
+		overflow-wrap: anywhere;
+	}
+
+	.cloud-supertag-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		flex-shrink: 0;
 	}
 
 	.cloud-status {
@@ -474,5 +681,12 @@
 
 	.cloud-error {
 		color: var(--error);
+	}
+
+	@media (max-width: 520px) {
+		.cloud-supertag {
+			align-items: flex-start;
+			flex-direction: column;
+		}
 	}
 </style>
