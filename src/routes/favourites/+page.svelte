@@ -1,6 +1,7 @@
 
 <script lang="ts">
-	import SingleColumnPost from '#lib/components/kurosearch/post/SingleColumnPost.svelte';
+	import { onMount } from 'svelte';
+	import PostList from '#lib/components/kurosearch/results/PostList.svelte';
 	import SimpleTag from '#lib/components/kurosearch/tag-simple/SimpleTag.svelte';
 	import PageGeneric from '#lib/components/pure/page-generic/PageGeneric.svelte';
 	import Preference from '#lib/components/pure/preference/Preference.svelte';
@@ -15,7 +16,7 @@
 		type FavouriteTagSort,
 		type TagTypeFilter
 	} from './favourite-tags';
-	import { activeTags } from '#lib/store';
+	import { activeTags, results } from '#lib/store';
 	import { addOrReplace, removeByName } from '#lib/logic/array-ops';
 	import {
 		triggerDiscordSend,
@@ -28,9 +29,13 @@
 
 	let actionBusy = $state(false);
 	let actionMessage = $state('');
+	let randomOrder = $state(false);
+	let galleryReady = $state(false);
 
-	let message = $derived.by(() => {
-		if (favouritePostsStore.ids.size == 0) {
+	let originalResults: typeof results.value | undefined;
+
+	const message = $derived.by(() => {
+		if (favouritePostsStore.ids.size === 0) {
 			return "You haven't got any favourites yet";
 		} else if (favouritePostsStore.ids.size === 1) {
 			return 'You have exactly one favourite post';
@@ -42,6 +47,53 @@
 	const favouriteTags = $derived(
 		computeFavouriteTags(favouritePostsStore.posts, tagFilter, tagSort, tagLimit)
 	);
+
+	function shufflePosts<T>(posts: T[]): T[] {
+		const shuffled = [...posts];
+
+		for (let i = shuffled.length - 1; i > 0; i--) {
+			const j = Math.floor(Math.random() * (i + 1));
+			[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+		}
+
+		return shuffled;
+	}
+
+	// Keep the main search results safe while this page displays favourites.
+	onMount(() => {
+		originalResults = {
+			...results.value,
+			posts: [...results.value.posts],
+			ids: new Set(results.value.ids)
+		};
+
+		galleryReady = true;
+
+		return () => {
+			if (originalResults) {
+				results.value = originalResults;
+			}
+		};
+	});
+
+	// Reuse the normal Kurosearch gallery with the favourite posts.
+	$effect(() => {
+		const posts = [...favouritePostsStore.posts];
+		const orderedPosts = randomOrder ? shufflePosts(posts) : posts;
+
+		if (!galleryReady) return;
+
+		results.value.posts = orderedPosts;
+		results.value.postCount = orderedPosts.length;
+		results.value.pageCount = orderedPosts.length > 0 ? 1 : 0;
+		results.value.ids = new Set(orderedPosts.map((post) => post.id));
+		results.value.hasPage = true;
+		results.value.hasLastPage = true;
+		results.value.loading = false;
+		results.value.error = undefined;
+	});
+
+	const noMoreFavourites = () => {};
 
 	async function sendToDiscord() {
 		if (actionBusy) return;
@@ -108,7 +160,6 @@
 <PageGeneric title="Favourites">
 	<Preference title="Info" description={message}></Preference>
 
-	<!-- Larger quick-action buttons at the top -->
 	<Preference
 		title="Quick Actions"
 		description="Quickly sync your favourites or send your queued posts to Discord."
@@ -138,7 +189,6 @@
 		{/if}
 	</Preference>
 
-	<!-- Original buttons retained -->
 	<Preference
 		title="Discord & GitHub"
 		description="Manage your saved favourites and send your queue to Discord."
@@ -161,10 +211,12 @@
 					Filter Tags
 					<Select options={TAG_FILTER_OPTIONS} bind:value={tagFilter} id="fav-tag-filter" />
 				</label>
+
 				<label>
 					Order Tags
 					<Select options={TAG_SORT_OPTIONS} bind:value={tagSort} id="fav-tag-order" />
 				</label>
+
 				<label>
 					Limit Tags
 					<Select options={TAG_LIMIT_OPTIONS} bind:value={tagLimit} id="fav-tag-limit" />
@@ -188,6 +240,7 @@
 			<ol class="tags">
 				{#each favouriteTags as tag}
 					{@const active = activeTags.value.some((t) => t.name === tag.name)}
+
 					<SimpleTag
 						{tag}
 						{active}
@@ -204,12 +257,22 @@
 			</ol>
 		</Preference>
 
-		<Preference title="Posts" description="All your favourite posts are listed here.">
-			<ol class="single-column">
-				{#each favouritePostsStore.posts as post (post.id)}
-					<SingleColumnPost {post} onfullscreen={() => {}} />
-				{/each}
-			</ol>
+		<Preference
+			title="Posts"
+			description="Your favourites use the normal Kurosearch gallery. Change your column setting on the main search page."
+		>
+			<label class="random-toggle">
+				<input type="checkbox" bind:checked={randomOrder} />
+				<span>Random order</span>
+			</label>
+
+			<div class="favourites-gallery">
+				<PostList onendreached={noMoreFavourites} />
+			</div>
+		</Preference>
+	{:else}
+		<Preference title="Posts" description="Your saved posts will appear here.">
+			<p>No favourites saved yet. Use the star on a post to save it.</p>
 		</Preference>
 	{/if}
 </PageGeneric>
@@ -297,6 +360,7 @@
 	.action-message {
 		margin-block-start: var(--small-gap);
 		color: var(--text-highlight);
+		overflow-wrap: anywhere;
 	}
 
 	.tags {
@@ -306,10 +370,9 @@
 		gap: var(--small-gap);
 	}
 
-	.single-column {
-		width: 100%;
+	.row {
 		display: flex;
-		flex-direction: column;
+		flex-wrap: wrap;
 		gap: var(--grid-gap);
 	}
 
@@ -321,12 +384,36 @@
 		gap: var(--small-gap);
 	}
 
-	.row {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--grid-gap);
+	.random-toggle {
+		display: inline-flex;
+		flex-direction: row;
+		align-items: center;
+		gap: 10px;
+		margin-bottom: var(--grid-gap);
+		padding: 10px 14px;
+		border: 1px solid var(--background-2);
+		border-radius: var(--border-radius-small);
+		background: var(--background-1);
+		color: var(--text);
+		cursor: pointer;
 	}
 
+	.random-toggle input {
+		width: 18px;
+		height: 18px;
+		accent-color: var(--accent);
+	}
+
+	.favourites-gallery {
+		width: 100%;
+		min-width: 0;
+	}
+
+	.favourites-gallery :global(ul.single-column),
+	.favourites-gallery :global(ul.multi-column) {
+		width: 100%;
+	}
+	
 	math {
 		color: var(--text);
 	}
