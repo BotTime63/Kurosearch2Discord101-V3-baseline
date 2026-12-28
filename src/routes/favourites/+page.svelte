@@ -39,6 +39,16 @@
 	let tagSort = $state<FavouriteTagSort>('count');
 	let tagLimit = $state<FavouriteTagLimit>('20');
 
+	// Post filters
+	let minScore = $state('');
+	let maxScore = $state('');
+	let minPostId = $state('');
+	let maxPostId = $state('');
+	let ratingFilter = $state('all');
+	let includeTags = $state('');
+	let excludeTags = $state('');
+	let postLimit = $state('25');
+
 	let actionBusy = $state(false);
 	let actionMessage = $state('');
 
@@ -46,9 +56,6 @@
 	let randomEnabled = $state(false);
 	let randomOrder = $state<number[]>([]);
 	let randomSeenIds = $state<number[]>([]);
-
-	// Posts viewed during this visit.
-	// They are NOT removed or committed until the user leaves the page.
 	let pendingSeenIds = $state<number[]>([]);
 
 	let message = $derived.by(() => {
@@ -70,30 +77,95 @@
 		)
 	);
 
-	const displayedPosts = $derived.by(() => {
-		if (!randomEnabled) {
-			return favouritePostsStore.posts;
-		}
+	function parseTagList(value: string): string[] {
+		return value
+			.split(/[,\n]/)
+			.map((tag) => tag.trim().toLowerCase())
+			.filter(Boolean);
+	}
 
-		const postsById = new Map(
-			favouritePostsStore.posts.map((post) => [post.id, post])
-		);
+	function numberOrNull(value: string): number | null {
+		if (value.trim() === '') return null;
 
-		// Only previously committed posts are hidden.
-		// Pending posts remain visible throughout this visit.
-		return randomOrder
-			.filter((id) => !randomSeenIds.includes(id))
-			.map((id) => postsById.get(id))
-			.filter((post) => post !== undefined);
+		const number = Number(value);
+
+		return Number.isFinite(number) ? number : null;
+	}
+
+	const filteredPosts = $derived.by(() => {
+		const minimumScore = numberOrNull(minScore);
+		const maximumScore = numberOrNull(maxScore);
+		const minimumId = numberOrNull(minPostId);
+		const maximumId = numberOrNull(maxPostId);
+
+		const requiredTags = parseTagList(includeTags);
+		const blockedTags = parseTagList(excludeTags);
+
+		return favouritePostsStore.posts.filter((post) => {
+			if (minimumScore !== null && post.score < minimumScore) return false;
+			if (maximumScore !== null && post.score > maximumScore) return false;
+
+			if (minimumId !== null && post.id < minimumId) return false;
+			if (maximumId !== null && post.id > maximumId) return false;
+
+			if (ratingFilter !== 'all' && post.rating !== ratingFilter) {
+				return false;
+			}
+
+			const postTagNames = post.tags.map((tag) =>
+				tag.name.toLowerCase()
+			);
+
+			if (!requiredTags.every((tag) => postTagNames.includes(tag))) {
+				return false;
+			}
+
+			if (blockedTags.some((tag) => postTagNames.includes(tag))) {
+				return false;
+			}
+
+			return true;
+		});
 	});
 
-	const randomRemaining = $derived(displayedPosts.length);
+	const filteredIds = $derived(
+		new Set(filteredPosts.map((post) => post.id))
+	);
+
+	const displayedPosts = $derived.by(() => {
+		const postsById = new Map(
+			filteredPosts.map((post) => [post.id, post])
+		);
+
+		let orderedPosts: kurosearch.Post[];
+
+		if (randomEnabled) {
+			orderedPosts = randomOrder
+				.filter((id) => filteredIds.has(id))
+				.filter((id) => !randomSeenIds.includes(id))
+				.map((id) => postsById.get(id))
+				.filter((post): post is kurosearch.Post => post !== undefined);
+		} else {
+			orderedPosts = filteredPosts;
+		}
+
+		if (postLimit === 'all') {
+			return orderedPosts;
+		}
+
+		return orderedPosts.slice(0, Number(postLimit));
+	});
+
+	const randomRemaining = $derived(
+		randomEnabled
+			? filteredPosts.filter(
+					(post) => !randomSeenIds.includes(post.id)
+				).length
+			: filteredPosts.length
+	);
 
 	const randomSeenCount = $derived(
-		new Set([
-			...randomSeenIds,
-			...pendingSeenIds
-		]).size
+		new Set([...randomSeenIds, ...pendingSeenIds]).size
 	);
 
 	function shuffleIds(ids: number[]): number[] {
@@ -155,7 +227,6 @@
 			...shuffleIds(newIds)
 		];
 
-		// Also discard temporary progress for removed favourites.
 		pendingSeenIds = pendingSeenIds.filter(
 			(id) => currentIdSet.has(id)
 		);
@@ -175,10 +246,32 @@
 		saveRandomProgress();
 	}
 
+	function shuffleRemaining() {
+		if (!randomReady) return;
+
+		const remainingIds = filteredPosts
+			.map((post) => post.id)
+			.filter((id) => !randomSeenIds.includes(id));
+
+		const alreadySeenIds = randomOrder.filter(
+			(id) => randomSeenIds.includes(id)
+		);
+
+		randomOrder = [
+			...alreadySeenIds,
+			...shuffleIds(remainingIds)
+		];
+
+		randomEnabled = true;
+
+		saveRandomProgress();
+
+		actionMessage = 'Remaining filtered favourites shuffled!';
+	}
+
 	function resetRandomProgress() {
 		if (!randomReady) return;
 
-		// Reset both completed and temporary progress.
 		randomSeenIds = [];
 		pendingSeenIds = [];
 
@@ -189,8 +282,19 @@
 		actionMessage = 'Random browsing progress has been reset.';
 	}
 
-	// Record a viewed post temporarily.
-	// It stays on the page until the user leaves.
+	function resetFilters() {
+		minScore = '';
+		maxScore = '';
+		minPostId = '';
+		maxPostId = '';
+		ratingFilter = 'all';
+		includeTags = '';
+		excludeTags = '';
+		postLimit = '25';
+
+		actionMessage = 'All post filters have been reset.';
+	}
+
 	function markRandomPostPending(postId: number) {
 		if (
 			!randomEnabled ||
@@ -200,13 +304,9 @@
 			return;
 		}
 
-		pendingSeenIds = [
-			...pendingSeenIds,
-			postId
-		];
+		pendingSeenIds = [...pendingSeenIds, postId];
 	}
 
-	// Commit temporary views when leaving the Favourites page.
 	function commitPendingSeen() {
 		if (pendingSeenIds.length === 0) return;
 
@@ -222,8 +322,6 @@
 		saveRandomProgress();
 	}
 
-	// Track a post after it has been visible for at least 500 ms
-	// with at least 30% of the post inside the viewport.
 	function trackRandomSeen(
 		node: HTMLElement,
 		initial: { id: number; enabled: boolean }
@@ -273,9 +371,7 @@
 					clearTimer();
 				}
 			},
-			{
-				threshold: [0, 0.3]
-			}
+			{ threshold: [0, 0.3] }
 		);
 
 		observer.observe(node);
@@ -301,7 +397,6 @@
 	onMount(() => {
 		let cancelled = false;
 
-		// Commit on browser navigation, tab close, or page hide.
 		window.addEventListener('pagehide', commitPendingSeen);
 		window.addEventListener('beforeunload', commitPendingSeen);
 
@@ -315,9 +410,7 @@
 			if (cancelled) return;
 
 			try {
-				const saved = localStorage.getItem(
-					RANDOM_PROGRESS_KEY
-				);
+				const saved = localStorage.getItem(RANDOM_PROGRESS_KEY);
 
 				if (saved) {
 					const progress = JSON.parse(saved) as Partial<RandomProgress>;
@@ -326,23 +419,18 @@
 
 					randomOrder = Array.isArray(progress.order)
 						? progress.order.filter(
-								(id): id is number =>
-									Number.isInteger(id)
+								(id): id is number => Number.isInteger(id)
 							)
 						: [];
 
 					randomSeenIds = Array.isArray(progress.seen)
 						? progress.seen.filter(
-								(id): id is number =>
-									Number.isInteger(id)
+								(id): id is number => Number.isInteger(id)
 							)
 						: [];
 				}
 			} catch (error) {
-				console.error(
-					'Could not restore random browsing progress:',
-					error
-				);
+				console.error('Could not restore random browsing progress:', error);
 			}
 
 			reconcileRandomProgress();
@@ -358,7 +446,6 @@
 			window.removeEventListener('pagehide', commitPendingSeen);
 			window.removeEventListener('beforeunload', commitPendingSeen);
 
-			// Also commit when Svelte navigates away from this route.
 			commitPendingSeen();
 		};
 	});
@@ -400,10 +487,7 @@
 			for (const post of favouritePostsStore.posts) {
 				actionMessage = `Syncing post ${post.id}...`;
 
-				const success = await syncFavouriteWithGitHub(
-					'add',
-					post
-				);
+				const success = await syncFavouriteWithGitHub('add', post);
 
 				if (success) {
 					successCount++;
@@ -467,66 +551,174 @@
 		{/if}
 	</Preference>
 
-	<Preference
-		title="Random Browse"
-		description="Browse your favourites in a random order. Viewed posts stay visible until you leave this page."
-	>
-		<div class="random-controls">
-			<button
-				class="random-toggle"
-				class:active={randomEnabled}
-				type="button"
-				aria-pressed={randomEnabled}
-				disabled={!randomReady || favouritePostsStore.posts.length === 0}
-				onclick={toggleRandomMode}
-			>
-				<span class="random-indicator"></span>
-				{randomEnabled ? 'Random Mode: ON' : 'Random Mode: OFF'}
-			</button>
+	{#if favouritePostsStore.posts.length > 0}
+		<Preference
+			title="Post Filters"
+			description="Customize which favourite posts appear in your gallery."
+		>
+			<div class="filter-grid">
+				<label class="filter-field">
+					Minimum Score
+					<input
+						type="number"
+						bind:value={minScore}
+						placeholder="Any score"
+					/>
+				</label>
 
-			<button
-				class="reset-button"
-				type="button"
-				disabled={!randomReady || favouritePostsStore.posts.length === 0}
-				onclick={resetRandomProgress}
-			>
-				Reset Random Progress
-			</button>
-		</div>
+				<label class="filter-field">
+					Maximum Score
+					<input
+						type="number"
+						bind:value={maxScore}
+						placeholder="Any score"
+					/>
+				</label>
 
-		<p class="random-progress" aria-live="polite">
-			{#if !randomReady}
-				Loading random browsing progress...
-			{:else if randomEnabled && randomRemaining === 0 && favouritePostsStore.posts.length > 0}
-				You've seen all {favouritePostsStore.posts.length} favourites in this random cycle. Reset progress to see them again.
-			{:else}
-				{randomSeenCount} of {favouritePostsStore.posts.length} favourites viewed or previously seen in this random cycle.
-				{#if randomEnabled}
-					{randomRemaining} remaining in this visit.
-					{#if pendingSeenIds.length > 0}
-						{pendingSeenIds.length} will be marked seen when you leave this page.
+				<label class="filter-field">
+					Minimum Post ID
+					<input
+						type="number"
+						bind:value={minPostId}
+						placeholder="Any ID"
+					/>
+				</label>
+
+				<label class="filter-field">
+					Maximum Post ID
+					<input
+						type="number"
+						bind:value={maxPostId}
+						placeholder="Any ID"
+					/>
+				</label>
+
+				<label class="filter-field">
+					Rating
+					<select bind:value={ratingFilter}>
+						<option value="all">All Ratings</option>
+						<option value="safe">Safe</option>
+						<option value="questionable">Questionable</option>
+						<option value="explicit">Explicit</option>
+					</select>
+				</label>
+
+				<label class="filter-field">
+					Posts to Display
+					<select bind:value={postLimit}>
+						<option value="10">10 Posts</option>
+						<option value="25">25 Posts</option>
+						<option value="50">50 Posts</option>
+						<option value="100">100 Posts</option>
+						<option value="all">All Posts</option>
+					</select>
+				</label>
+
+				<label class="filter-field full-width">
+					Include Tags
+					<input
+						type="text"
+						bind:value={includeTags}
+						placeholder="example: blue_hair, smile"
+					/>
+					<span class="field-help">
+						A post must contain every listed tag. Separate tags with commas.
+					</span>
+				</label>
+
+				<label class="filter-field full-width">
+					Exclude Tags
+					<input
+						type="text"
+						bind:value={excludeTags}
+						placeholder="example: gore, watermark"
+					/>
+					<span class="field-help">
+						A post containing any listed tag will be hidden.
+					</span>
+				</label>
+			</div>
+
+			<div class="filter-actions">
+				<button type="button" class="reset-button" onclick={resetFilters}>
+					Reset Filters
+				</button>
+			</div>
+
+			<p class="filter-count" aria-live="polite">
+				Showing {displayedPosts.length} posts out of {filteredPosts.length}
+				matching posts, from {favouritePostsStore.posts.length} total favourites.
+			</p>
+		</Preference>
+
+		<Preference
+			title="Random Browse"
+			description="Browse your favourites in random order. Viewed posts stay visible until you leave this page."
+		>
+			<div class="random-controls">
+				<button
+					class="random-toggle"
+					class:active={randomEnabled}
+					type="button"
+					aria-pressed={randomEnabled}
+					disabled={!randomReady || filteredPosts.length === 0}
+					onclick={toggleRandomMode}
+				>
+					<span class="random-indicator"></span>
+					{randomEnabled ? 'Random Mode: ON' : 'Random Mode: OFF'}
+				</button>
+
+				<button
+					class="reset-button"
+					type="button"
+					disabled={!randomReady || filteredPosts.length === 0}
+					onclick={shuffleRemaining}
+				>
+					Shuffle Remaining
+				</button>
+
+				<button
+					class="reset-button"
+					type="button"
+					disabled={!randomReady || favouritePostsStore.posts.length === 0}
+					onclick={resetRandomProgress}
+				>
+					Reset Random Progress
+				</button>
+			</div>
+
+			<p class="random-progress" aria-live="polite">
+				{#if !randomReady}
+					Loading random browsing progress...
+				{:else if randomEnabled && randomRemaining === 0 && filteredPosts.length > 0}
+					You've seen all matching favourites in this random cycle. Reset progress to see them again.
+				{:else}
+					{randomSeenCount} of {favouritePostsStore.posts.length} favourites viewed or previously seen in this random cycle.
+					{#if randomEnabled}
+						{randomRemaining} matching posts remaining.
+						{#if pendingSeenIds.length > 0}
+							{pendingSeenIds.length} will be marked seen when you leave this page.
+						{/if}
 					{/if}
 				{/if}
-			{/if}
-		</p>
-	</Preference>
+			</p>
+		</Preference>
 
-	<Preference
-		title="Discord & GitHub"
-		description="Manage your saved favourites and send your queue to Discord."
-	>
-		<div class="actions">
-			<button onclick={sendToDiscord} disabled={actionBusy}>
-				Send to Discord now
-			</button>
+		<Preference
+			title="Discord & GitHub"
+			description="Manage your saved favourites and send your queue to Discord."
+		>
+			<div class="actions">
+				<button onclick={sendToDiscord} disabled={actionBusy}>
+					Send to Discord now
+				</button>
 
-			<button onclick={syncAllFavourites} disabled={actionBusy}>
-				Sync favourites to GitHub
-			</button>
-		</div>
-	</Preference>
+				<button onclick={syncAllFavourites} disabled={actionBusy}>
+					Sync favourites to GitHub
+				</button>
+			</div>
+		</Preference>
 
-	{#if favouritePostsStore.posts.length > 0}
 		<Preference
 			title="Tags"
 			description="Browse tags that appear on your favourite posts."
@@ -602,13 +794,13 @@
 		<Preference
 			title="Posts"
 			description={randomEnabled
-				? 'Your favourites appear in random order. Viewed posts remain visible until you leave this page.'
-				: 'All your favourite posts are listed below in their original order.'}
+				? 'Your matching favourites appear in random order. Viewed posts remain visible until you leave this page.'
+				: 'Your matching favourites appear below.'}
 		>
-			{#if randomEnabled && randomRemaining === 0}
+			{#if randomEnabled && randomRemaining === 0 && filteredPosts.length > 0}
 				<div class="random-complete">
 					<strong>Random cycle complete!</strong>
-					<p>You've viewed every favourite in this cycle.</p>
+					<p>You've viewed every matching favourite in this cycle.</p>
 					<button
 						type="button"
 						class="reset-button"
@@ -617,6 +809,8 @@
 						Show this random cycle again
 					</button>
 				</div>
+			{:else if displayedPosts.length === 0}
+				<p>No posts match your current filters.</p>
 			{:else}
 				<ol class="single-column">
 					{#each displayedPosts as post (post.id)}
@@ -641,10 +835,7 @@
 <style>
 	.quick-actions {
 		display: grid;
-		grid-template-columns: repeat(
-			auto-fit,
-			minmax(min(100%, 260px), 1fr)
-		);
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
 		gap: var(--grid-gap);
 	}
 
@@ -662,9 +853,7 @@
 		color: var(--text);
 		text-align: left;
 		cursor: pointer;
-		transition:
-			filter 0.15s ease,
-			transform 0.15s ease;
+		transition: filter 0.15s ease, transform 0.15s ease;
 	}
 
 	.quick-button:hover:not(:disabled) {
@@ -699,6 +888,64 @@
 		opacity: 0.5;
 		cursor: wait;
 		transform: none;
+	}
+
+	.filter-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+		gap: var(--grid-gap);
+		width: 100%;
+	}
+
+	.filter-field {
+		display: flex;
+		flex-direction: column;
+		gap: 7px;
+		min-width: 0;
+		color: var(--text-highlight);
+		font-weight: 600;
+	}
+
+	.filter-field input,
+	.filter-field select {
+		box-sizing: border-box;
+		width: 100%;
+		min-height: 44px;
+		padding: 9px 11px;
+		border: 1px solid var(--background-2);
+		border-radius: var(--border-radius-small);
+		background: var(--background-2);
+		color: var(--text);
+		font: inherit;
+	}
+
+	.filter-field input:focus-visible,
+	.filter-field select:focus-visible {
+		outline: 2px solid var(--text-highlight);
+		outline-offset: 2px;
+	}
+
+	.full-width {
+		grid-column: 1 / -1;
+	}
+
+	.field-help {
+		font-size: var(--text-size-small);
+		font-weight: normal;
+		opacity: 0.7;
+	}
+
+	.filter-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--grid-gap);
+		margin-top: var(--grid-gap);
+	}
+
+	.filter-count {
+		margin: var(--grid-gap) 0 0;
+		font-size: var(--text-size-small);
+		opacity: 0.8;
 	}
 
 	.random-controls {
@@ -779,6 +1026,7 @@
 	}
 
 	.actions button {
+		min-height: 44px;
 		padding: 0.65rem 1rem;
 		border: 1px solid var(--background-2);
 		border-radius: var(--border-radius-small);
@@ -820,18 +1068,18 @@
 		container-type: inline-size;
 	}
 
-	label,
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--grid-gap);
+	}
+
+	.row label,
 	.entry {
 		color: var(--text-highlight);
 		display: inline-flex;
 		flex-direction: column;
 		gap: var(--small-gap);
-	}
-
-	.row {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--grid-gap);
 	}
 
 	math {
