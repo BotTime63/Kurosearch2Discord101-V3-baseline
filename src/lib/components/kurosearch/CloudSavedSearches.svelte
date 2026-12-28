@@ -22,27 +22,37 @@
 
 	async function refresh() {
 		loading = true;
+		message = '';
 
 		try {
 			const library = await loadKurosearchLibrary();
 			supertags = library.supertags;
-			message = '';
 		} catch (error) {
 			console.error('Could not load cloud Supertags:', error);
-			message = 'Could not load Supertags. Check your connection.';
+			message =
+				error instanceof Error
+					? error.message
+					: 'Could not load Supertags. Check your connection.';
 		} finally {
 			loading = false;
 		}
 	}
 
 	function loadSupertag(item: CloudSupertag) {
-		// Restore the complete saved search configuration.
 		activeTags.value = [];
-		activeSupertags.value = [item];
+		activeSupertags.value = [
+			{
+				name: item.name,
+				description: item.description,
+				tags: JSON.parse(JSON.stringify(item.tags))
+			}
+		];
 
 		sort.value = JSON.parse(JSON.stringify(item.sort));
 		filter.value = JSON.parse(JSON.stringify(item.filter));
-		blockedContent.value = JSON.parse(JSON.stringify(item.blocked_content));
+		blockedContent.value = JSON.parse(
+			JSON.stringify(item.blocked_content)
+		);
 
 		message = `Loaded "${item.name}".`;
 		void getFirstPage();
@@ -51,25 +61,40 @@
 	async function removeSupertag(item: CloudSupertag) {
 		if (busy) return;
 
-		if (!window.confirm(`Delete "${item.name}" from your cloud Supertags?`)) {
+		if (!window.confirm(`Delete "${item.name}" from My Supertags?`)) {
 			return;
 		}
 
 		busy = true;
-		message = 'Sending delete request to GitHub...';
+		message = `Deleting "${item.name}"...`;
 
 		try {
 			const success = await deleteLibraryItem('supertags', item.id);
 
-			if (success) {
-				message = 'Delete request accepted. Refreshing shortly...';
-				window.setTimeout(() => void refresh(), 5000);
-			} else {
+			if (!success) {
 				message = 'Could not start the delete request. Check your GitHub token.';
+				return;
 			}
+
+			message = 'Delete request accepted. Waiting for GitHub...';
+
+			for (let attempt = 0; attempt < 30; attempt++) {
+				await new Promise((resolve) => setTimeout(resolve, 2000));
+
+				const library = await loadKurosearchLibrary();
+
+				if (!library.supertags.some((saved) => saved.id === item.id)) {
+					supertags = library.supertags;
+					message = `"${item.name}" was successfully deleted.`;
+					return;
+				}
+			}
+
+			message = 'GitHub accepted the delete request, but it is still processing.';
 		} catch (error) {
-			console.error('Cloud Supertag deletion failed:', error);
-			message = 'Delete failed. Check the console for details.';
+			console.error('Could not delete cloud Supertag:', error);
+			message =
+				error instanceof Error ? error.message : 'Could not delete Supertag.';
 		} finally {
 			busy = false;
 		}
@@ -80,18 +105,14 @@
 	});
 </script>
 
-<section class="cloud-supertags">
+<section class="cloud-searches">
 	<div class="heading">
 		<div>
 			<strong>My Supertags</strong>
 			<small>{supertags.length} saved</small>
 		</div>
 
-		<button
-			type="button"
-			onclick={refresh}
-			disabled={loading || busy}
-		>
+		<button type="button" onclick={refresh} disabled={loading || busy}>
 			Refresh
 		</button>
 	</div>
@@ -103,21 +124,29 @@
 	{/if}
 
 	{#if loading}
-		<p>Loading your Supertags...</p>
+		<p>Loading your cloud Supertags...</p>
 	{:else if supertags.length === 0}
 		<p>No cloud Supertags yet. Create one using the star beside your active tags.</p>
 	{:else}
-		<div class="supertag-list">
+		<div class="search-list">
 			{#each supertags as item (item.id)}
-				<div class="supertag-item">
+				<div class="search-item">
 					<button
 						type="button"
 						class="load-button"
 						onclick={() => loadSupertag(item)}
+						disabled={busy}
 					>
-						<span class="item-name">{item.name}</span>
-						<span class="item-description">{item.description || 'No description'}</span>
-						<small>{item.tags.length} tags</small>
+						<span class="item-info">
+							<strong>{item.name}</strong>
+							{#if item.description}
+								<small>{item.description}</small>
+							{/if}
+						</span>
+
+						<small class="tag-count">
+							{item.tags.length} tags
+						</small>
 					</button>
 
 					<button
@@ -137,7 +166,7 @@
 </section>
 
 <style>
-	.cloud-supertags {
+	.cloud-searches {
 		width: 100%;
 		max-width: 560px;
 		box-sizing: border-box;
@@ -148,7 +177,7 @@
 	}
 
 	.heading,
-	.supertag-item {
+	.search-item {
 		display: flex;
 		align-items: center;
 		gap: 8px;
@@ -160,12 +189,12 @@
 
 	.heading > div {
 		display: flex;
-		align-items: baseline;
-		gap: 9px;
+		flex-direction: column;
+		gap: 3px;
 	}
 
 	.heading small,
-	.supertag-item small {
+	.item-info small {
 		opacity: 0.7;
 	}
 
@@ -180,13 +209,13 @@
 		cursor: pointer;
 	}
 
-	.supertag-list {
+	.search-list {
 		display: flex;
 		flex-direction: column;
-		gap: 7px;
+		gap: 6px;
 	}
 
-	.supertag-item {
+	.search-item {
 		width: 100%;
 	}
 
@@ -194,9 +223,9 @@
 		display: flex;
 		flex: 1;
 		min-width: 0;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 4px;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
 		padding: 10px;
 		border: 1px solid var(--background-2);
 		border-radius: var(--border-radius-small);
@@ -206,20 +235,21 @@
 		cursor: pointer;
 	}
 
-	.item-name {
-		font-weight: 600;
+	.item-info {
+		display: flex;
+		min-width: 0;
+		flex-direction: column;
+		gap: 4px;
 		overflow-wrap: anywhere;
 	}
 
-	.item-description {
-		font-size: var(--text-size-small);
-		opacity: 0.8;
-		overflow-wrap: anywhere;
+	.tag-count {
+		white-space: nowrap;
+		opacity: 0.7;
 	}
 
 	.delete-button {
 		width: 40px;
-		flex-shrink: 0;
 		font-size: 20px;
 	}
 
