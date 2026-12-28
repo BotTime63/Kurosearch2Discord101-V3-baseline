@@ -4,7 +4,6 @@
 	import { keybindsVideo, keybindSearch } from '#lib/logic/keybinds/keyboard-utils';
 	import { getFirstPage } from '#lib/logic/search.svelte';
 	import { onMount } from 'svelte';
-	import { base } from '$app/paths';
 	import LynxMain from '../LynxMain.svelte';
 
 	import {
@@ -236,7 +235,7 @@
 
 			<a
 				class="quick-action favourites-navigation"
-				href={`${base}/favourites`}
+				href="/Kurosearch2Discord101-V3-baseline/favourites"
 				title="Open your Favourites page"
 				aria-label={`Open your Favourites page (${favouritePostsStore.posts.length} saved)`}
 			>
