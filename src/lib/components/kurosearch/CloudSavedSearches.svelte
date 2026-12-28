@@ -1,4 +1,3 @@
-
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import {
@@ -125,6 +124,8 @@
 
 	{#if loading}
 		<p>Loading your cloud Supertags...</p>
+	{:else if message && supertags.length === 0}
+		<p class="message" role="alert">{message}</p>
 	{:else if supertags.length === 0}
 		<p>No cloud Supertags yet. Create one using the star beside your active tags.</p>
 	{:else}
