@@ -47,6 +47,10 @@
 	let randomOrder = $state<number[]>([]);
 	let randomSeenIds = $state<number[]>([]);
 
+	// Posts viewed during this visit.
+	// They are NOT removed or committed until the user leaves the page.
+	let pendingSeenIds = $state<number[]>([]);
+
 	let message = $derived.by(() => {
 		if (favouritePostsStore.ids.size === 0) {
 			return "You haven't got any favourites yet";
@@ -75,6 +79,8 @@
 			favouritePostsStore.posts.map((post) => [post.id, post])
 		);
 
+		// Only previously committed posts are hidden.
+		// Pending posts remain visible throughout this visit.
 		return randomOrder
 			.filter((id) => !randomSeenIds.includes(id))
 			.map((id) => postsById.get(id))
@@ -82,8 +88,12 @@
 	});
 
 	const randomRemaining = $derived(displayedPosts.length);
+
 	const randomSeenCount = $derived(
-		favouritePostsStore.posts.length - randomRemaining
+		new Set([
+			...randomSeenIds,
+			...pendingSeenIds
+		]).size
 	);
 
 	function shuffleIds(ids: number[]): number[] {
@@ -126,17 +136,14 @@
 
 		const currentIdSet = new Set(currentIds);
 
-		// Remove progress for favourites that no longer exist.
 		randomSeenIds = randomSeenIds.filter(
 			(id) => currentIdSet.has(id)
 		);
 
-		// Keep the existing random order for remaining favourites.
 		randomOrder = randomOrder.filter(
 			(id) => currentIdSet.has(id)
 		);
 
-		// Add newly favourited posts to the end in random order.
 		const existingIds = new Set(randomOrder);
 
 		const newIds = currentIds.filter(
@@ -147,6 +154,11 @@
 			...randomOrder,
 			...shuffleIds(newIds)
 		];
+
+		// Also discard temporary progress for removed favourites.
+		pendingSeenIds = pendingSeenIds.filter(
+			(id) => currentIdSet.has(id)
+		);
 
 		saveRandomProgress();
 	}
@@ -166,8 +178,9 @@
 	function resetRandomProgress() {
 		if (!randomReady) return;
 
-		// Keep the same random order, but allow every post to be seen again.
+		// Reset both completed and temporary progress.
 		randomSeenIds = [];
+		pendingSeenIds = [];
 
 		reconcileRandomProgress();
 
@@ -176,15 +189,35 @@
 		actionMessage = 'Random browsing progress has been reset.';
 	}
 
-	function markRandomPostSeen(postId: number) {
-		if (!randomEnabled || randomSeenIds.includes(postId)) {
+	// Record a viewed post temporarily.
+	// It stays on the page until the user leaves.
+	function markRandomPostPending(postId: number) {
+		if (
+			!randomEnabled ||
+			randomSeenIds.includes(postId) ||
+			pendingSeenIds.includes(postId)
+		) {
 			return;
 		}
 
-		randomSeenIds = [
-			...randomSeenIds,
+		pendingSeenIds = [
+			...pendingSeenIds,
 			postId
 		];
+	}
+
+	// Commit temporary views when leaving the Favourites page.
+	function commitPendingSeen() {
+		if (pendingSeenIds.length === 0) return;
+
+		const newSeenIds = new Set(randomSeenIds);
+
+		for (const id of pendingSeenIds) {
+			newSeenIds.add(id);
+		}
+
+		randomSeenIds = [...newSeenIds];
+		pendingSeenIds = [];
 
 		saveRandomProgress();
 	}
@@ -211,7 +244,8 @@
 				!current.enabled ||
 				!visible ||
 				timer !== undefined ||
-				randomSeenIds.includes(current.id)
+				randomSeenIds.includes(current.id) ||
+				pendingSeenIds.includes(current.id)
 			) {
 				return;
 			}
@@ -220,7 +254,7 @@
 				timer = undefined;
 
 				if (visible && current.enabled) {
-					markRandomPostSeen(current.id);
+					markRandomPostPending(current.id);
 				}
 			}, 500);
 		}
@@ -267,9 +301,12 @@
 	onMount(() => {
 		let cancelled = false;
 
+		// Commit on browser navigation, tab close, or page hide.
+		window.addEventListener('pagehide', commitPendingSeen);
+		window.addEventListener('beforeunload', commitPendingSeen);
+
 		const initialize = async () => {
 			try {
-				// Make sure IndexedDB favourites are loaded first.
 				await favouritePostsStore.loadIdb();
 			} catch (error) {
 				console.error('Could not load favourites:', error);
@@ -317,6 +354,12 @@
 
 		return () => {
 			cancelled = true;
+
+			window.removeEventListener('pagehide', commitPendingSeen);
+			window.removeEventListener('beforeunload', commitPendingSeen);
+
+			// Also commit when Svelte navigates away from this route.
+			commitPendingSeen();
 		};
 	});
 
@@ -426,7 +469,7 @@
 
 	<Preference
 		title="Random Browse"
-		description="Browse your favourites in a random order without repeatedly seeing posts you've already viewed."
+		description="Browse your favourites in a random order. Viewed posts stay visible until you leave this page."
 	>
 		<div class="random-controls">
 			<button
@@ -457,9 +500,12 @@
 			{:else if randomEnabled && randomRemaining === 0 && favouritePostsStore.posts.length > 0}
 				You've seen all {favouritePostsStore.posts.length} favourites in this random cycle. Reset progress to see them again.
 			{:else}
-				{randomSeenCount} of {favouritePostsStore.posts.length} favourites seen in this random cycle.
+				{randomSeenCount} of {favouritePostsStore.posts.length} favourites viewed or previously seen in this random cycle.
 				{#if randomEnabled}
-					{randomRemaining} remaining.
+					{randomRemaining} remaining in this visit.
+					{#if pendingSeenIds.length > 0}
+						{pendingSeenIds.length} will be marked seen when you leave this page.
+					{/if}
 				{/if}
 			{/if}
 		</p>
@@ -556,7 +602,7 @@
 		<Preference
 			title="Posts"
 			description={randomEnabled
-				? 'Your unseen favourites appear below in random order. Posts are marked as seen as you scroll through them.'
+				? 'Your favourites appear in random order. Viewed posts remain visible until you leave this page.'
 				: 'All your favourite posts are listed below in their original order.'}
 		>
 			{#if randomEnabled && randomRemaining === 0}
