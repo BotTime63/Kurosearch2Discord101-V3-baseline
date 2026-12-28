@@ -1,6 +1,6 @@
 {
   "status": "success",
-  "queue_count": 4,
+  "queue_count": 5,
   "last_attempt_at": "2026-12-28T05:09:09.370Z",
   "last_success_at": "2026-12-28T05:10:00.616Z",
   "last_message": "Successfully sent 7 favourites.",
