@@ -6,20 +6,16 @@
 		activeSupertags,
 		sort,
 		filter,
-		blockedContent,
-		type FilterData,
-		type SortData
+		blockedContent
 	} from '#lib/store';
 	import { getFirstPage } from '#lib/logic/search.svelte';
 	import {
 		loadKurosearchLibrary,
-		saveLibraryItem,
 		deleteLibraryItem,
-		type CloudSavedSearch
+		type CloudSupertag
 	} from '#lib/github-library';
 
-	let savedSearches = $state<CloudSavedSearch[]>([]);
-	let searchName = $state('');
+	let supertags = $state<CloudSupertag[]>([]);
 	let loading = $state(true);
 	let busy = $state(false);
 	let message = $state('');
@@ -29,64 +25,21 @@
 
 		try {
 			const library = await loadKurosearchLibrary();
-			savedSearches = library.saved_searches;
+			supertags = library.supertags;
 			message = '';
 		} catch (error) {
-			console.error('Could not load cloud saved searches:', error);
-			message = 'Could not load cloud searches. Check your connection.';
+			console.error('Could not load cloud Supertags:', error);
+			message = 'Could not load Supertags. Check your connection.';
 		} finally {
 			loading = false;
 		}
 	}
 
-	async function saveCurrentSearch() {
-		const name = searchName.trim();
+	function loadSupertag(item: CloudSupertag) {
+		// Restore the complete saved search configuration.
+		activeTags.value = [];
+		activeSupertags.value = [item];
 
-		if (!name) {
-			message = 'Enter a name for this search.';
-			return;
-		}
-
-		if (busy) return;
-
-		busy = true;
-		message = 'Sending saved search to GitHub...';
-
-		const now = new Date().toISOString();
-
-		const item: CloudSavedSearch = {
-			id: crypto.randomUUID(),
-			name,
-			active_tags: JSON.parse(JSON.stringify(activeTags.value)),
-			active_supertags: JSON.parse(JSON.stringify(activeSupertags.value)),
-			sort: JSON.parse(JSON.stringify(sort.value)) as SortData,
-			filter: JSON.parse(JSON.stringify(filter.value)) as FilterData,
-			blocked_content: JSON.parse(JSON.stringify(blockedContent.value)),
-			created_at: now,
-			updated_at: now
-		};
-
-		try {
-			const success = await saveLibraryItem('saved_searches', item);
-
-			if (success) {
-				searchName = '';
-				message = 'GitHub accepted the save request. Refresh shortly to verify it.';
-				window.setTimeout(() => void refresh(), 5000);
-			} else {
-				message = 'Could not start the save. Check your GitHub token.';
-			}
-		} catch (error) {
-			console.error(error);
-			message = 'Save failed. Check the console for details.';
-		} finally {
-			busy = false;
-		}
-	}
-
-	function loadSearch(item: CloudSavedSearch) {
-		activeTags.value = JSON.parse(JSON.stringify(item.active_tags));
-		activeSupertags.value = JSON.parse(JSON.stringify(item.active_supertags));
 		sort.value = JSON.parse(JSON.stringify(item.sort));
 		filter.value = JSON.parse(JSON.stringify(item.filter));
 		blockedContent.value = JSON.parse(JSON.stringify(item.blocked_content));
@@ -95,10 +48,10 @@
 		void getFirstPage();
 	}
 
-	async function removeSearch(item: CloudSavedSearch) {
+	async function removeSupertag(item: CloudSupertag) {
 		if (busy) return;
 
-		if (!window.confirm(`Delete "${item.name}" from the shared library?`)) {
+		if (!window.confirm(`Delete "${item.name}" from your cloud Supertags?`)) {
 			return;
 		}
 
@@ -106,16 +59,16 @@
 		message = 'Sending delete request to GitHub...';
 
 		try {
-			const success = await deleteLibraryItem('saved_searches', item.id);
+			const success = await deleteLibraryItem('supertags', item.id);
 
 			if (success) {
 				message = 'Delete request accepted. Refreshing shortly...';
 				window.setTimeout(() => void refresh(), 5000);
 			} else {
-				message = 'Could not start the delete request.';
+				message = 'Could not start the delete request. Check your GitHub token.';
 			}
 		} catch (error) {
-			console.error(error);
+			console.error('Cloud Supertag deletion failed:', error);
 			message = 'Delete failed. Check the console for details.';
 		} finally {
 			busy = false;
@@ -127,52 +80,44 @@
 	});
 </script>
 
-<section class="cloud-searches">
+<section class="cloud-supertags">
 	<div class="heading">
-		<strong>Cloud Saved Searches</strong>
-		<button type="button" onclick={refresh} disabled={loading || busy}>
+		<div>
+			<strong>My Supertags</strong>
+			<small>{supertags.length} saved</small>
+		</div>
+
+		<button
+			type="button"
+			onclick={refresh}
+			disabled={loading || busy}
+		>
 			Refresh
 		</button>
 	</div>
 
-	<p>Save your current tags, Supertags, sorting and filters to GitHub.</p>
-
-	<div class="save-controls">
-		<input
-			bind:value={searchName}
-			maxlength="60"
-			placeholder="Name this search..."
-			aria-label="Saved search name"
-		/>
-		<button
-			type="button"
-			class="primary"
-			onclick={saveCurrentSearch}
-			disabled={busy}
-		>
-			Save
-		</button>
-	</div>
+	<p>Load a saved Supertag to restore its tags, sorting and filters.</p>
 
 	{#if message}
 		<p class="message" aria-live="polite">{message}</p>
 	{/if}
 
 	{#if loading}
-		<p>Loading cloud searches...</p>
-	{:else if savedSearches.length === 0}
-		<p>No cloud saved searches yet.</p>
+		<p>Loading your Supertags...</p>
+	{:else if supertags.length === 0}
+		<p>No cloud Supertags yet. Create one using the star beside your active tags.</p>
 	{:else}
-		<div class="search-list">
-			{#each savedSearches as item (item.id)}
-				<div class="search-item">
+		<div class="supertag-list">
+			{#each supertags as item (item.id)}
+				<div class="supertag-item">
 					<button
 						type="button"
 						class="load-button"
-						onclick={() => loadSearch(item)}
+						onclick={() => loadSupertag(item)}
 					>
-						<span>{item.name}</span>
-						<small>{item.active_tags.length} tags</small>
+						<span class="item-name">{item.name}</span>
+						<span class="item-description">{item.description || 'No description'}</span>
+						<small>{item.tags.length} tags</small>
 					</button>
 
 					<button
@@ -180,7 +125,7 @@
 						class="delete-button"
 						title={`Delete ${item.name}`}
 						aria-label={`Delete ${item.name}`}
-						onclick={() => removeSearch(item)}
+						onclick={() => removeSupertag(item)}
 						disabled={busy}
 					>
 						×
@@ -192,7 +137,7 @@
 </section>
 
 <style>
-	.cloud-searches {
+	.cloud-supertags {
 		width: 100%;
 		max-width: 560px;
 		box-sizing: border-box;
@@ -203,8 +148,7 @@
 	}
 
 	.heading,
-	.save-controls,
-	.search-item {
+	.supertag-item {
 		display: flex;
 		align-items: center;
 		gap: 8px;
@@ -214,8 +158,18 @@
 		justify-content: space-between;
 	}
 
+	.heading > div {
+		display: flex;
+		align-items: baseline;
+		gap: 9px;
+	}
+
+	.heading small,
+	.supertag-item small {
+		opacity: 0.7;
+	}
+
 	.heading button,
-	.save-controls button,
 	.delete-button {
 		min-height: 40px;
 		padding: 8px 12px;
@@ -226,29 +180,13 @@
 		cursor: pointer;
 	}
 
-	.save-controls input {
-		flex: 1;
-		min-width: 0;
-		min-height: 40px;
-		padding: 8px;
-		border: 1px solid var(--background-2);
-		border-radius: var(--border-radius-small);
-		background: var(--background);
-		color: var(--text);
-	}
-
-	.save-controls .primary {
-		background: var(--accent);
-		color: white;
-	}
-
-	.search-list {
+	.supertag-list {
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
+		gap: 7px;
 	}
 
-	.search-item {
+	.supertag-item {
 		width: 100%;
 	}
 
@@ -256,9 +194,9 @@
 		display: flex;
 		flex: 1;
 		min-width: 0;
-		align-items: center;
-		justify-content: space-between;
-		gap: 8px;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 4px;
 		padding: 10px;
 		border: 1px solid var(--background-2);
 		border-radius: var(--border-radius-small);
@@ -268,17 +206,20 @@
 		cursor: pointer;
 	}
 
-	.load-button span {
+	.item-name {
+		font-weight: 600;
 		overflow-wrap: anywhere;
 	}
 
-	.load-button small {
-		white-space: nowrap;
-		opacity: 0.7;
+	.item-description {
+		font-size: var(--text-size-small);
+		opacity: 0.8;
+		overflow-wrap: anywhere;
 	}
 
 	.delete-button {
 		width: 40px;
+		flex-shrink: 0;
 		font-size: 20px;
 	}
 
