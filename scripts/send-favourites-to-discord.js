@@ -155,8 +155,7 @@ async function sendDiscordMessage(content) {
       },
       body: JSON.stringify({
         content,
-        allowed_mentions: { parse: [] },
-        flags: 4
+        allowed_mentions: { parse: [] }
       })
     });
 
