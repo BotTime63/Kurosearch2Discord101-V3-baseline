@@ -1,12 +1,16 @@
+
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import DetailedTag from '#lib/components/kurosearch/tag-detailed/DetailedTag.svelte';
 	import {
 		activeTags,
 		activeSupertags,
 		sort,
 		filter,
-		blockedContent
+		blockedContent,
+		createTagFromName
 	} from '#lib/store';
+	import { addOrReplace } from '#lib/logic/array-ops';
 	import { getFirstPage } from '#lib/logic/search.svelte';
 	import {
 		loadKurosearchLibrary,
@@ -18,6 +22,16 @@
 	let loading = $state(true);
 	let busy = $state(false);
 	let message = $state('');
+	let lastRandomId = $state('');
+
+	function displayTag(tag: { modifier: kurosearch.TagModifier; name: string }): kurosearch.ModifiedTag {
+		return {
+			modifier: tag.modifier,
+			name: tag.name,
+			count: 0,
+			type: 'general'
+		};
+	}
 
 	async function refresh() {
 		loading = true;
@@ -37,24 +51,69 @@
 		}
 	}
 
-	function loadSupertag(item: CloudSupertag) {
-		activeTags.value = [];
-		activeSupertags.value = [
-			{
-				name: item.name,
-				description: item.description,
-				tags: JSON.parse(JSON.stringify(item.tags))
-			}
-		];
+	async function addSavedTag(tag: { modifier: kurosearch.TagModifier; name: string }) {
+		try {
+			const fullTag = await createTagFromName(tag.name, tag.modifier);
 
-		sort.value = JSON.parse(JSON.stringify(item.sort));
-		filter.value = JSON.parse(JSON.stringify(item.filter));
-		blockedContent.value = JSON.parse(
-			JSON.stringify(item.blocked_content)
-		);
+			// Show individual tags in the normal active-tag area.
+			activeSupertags.value = [];
+			addOrReplace(activeTags.value, fullTag);
 
-		message = `Loaded "${item.name}".`;
-		void getFirstPage();
+			message = `Added "${tag.name}" to your active tags.`;
+		} catch (error) {
+			console.error('Could not add saved tag:', error);
+			message = `Could not add "${tag.name}".`;
+		}
+	}
+
+	async function loadSupertag(item: CloudSupertag) {
+		if (busy) return;
+
+		busy = true;
+		message = `Loading "${item.name}"...`;
+
+		try {
+			const restoredTags = await Promise.all(
+				item.tags.map((tag) => createTagFromName(tag.name, tag.modifier))
+			);
+
+			// Restore every saved tag as an individual normal active tag.
+			activeTags.value = restoredTags;
+			activeSupertags.value = [];
+
+			sort.value = { ...item.sort };
+			filter.value = { ...item.filter };
+			blockedContent.value = { ...item.blocked_content };
+
+			await getFirstPage();
+
+			message = `Loaded "${item.name}" with ${restoredTags.length} individual tags.`;
+		} catch (error) {
+			console.error('Could not load cloud Supertag:', error);
+			message =
+				error instanceof Error
+					? error.message
+					: `Could not load "${item.name}".`;
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function loadRandomSupertag() {
+		if (busy || supertags.length === 0) return;
+
+		let choices = supertags;
+
+		if (supertags.length > 1 && lastRandomId) {
+			choices = supertags.filter((item) => item.id !== lastRandomId);
+		}
+
+		const selected = choices[Math.floor(Math.random() * choices.length)];
+
+		if (!selected) return;
+
+		lastRandomId = selected.id;
+		await loadSupertag(selected);
 	}
 
 	async function removeSupertag(item: CloudSupertag) {
@@ -111,12 +170,24 @@
 			<small>{supertags.length} saved</small>
 		</div>
 
-		<button type="button" onclick={refresh} disabled={loading || busy}>
-			Refresh
-		</button>
+		<div class="heading-actions">
+			<button
+				type="button"
+				onclick={loadRandomSupertag}
+				disabled={loading || busy || supertags.length === 0}
+			>
+				<span class="codicon codicon-shuffle" aria-hidden="true"></span>
+				Random
+			</button>
+
+			<button type="button" onclick={refresh} disabled={loading || busy}>
+				<span class="codicon codicon-refresh" aria-hidden="true"></span>
+				Refresh
+			</button>
+		</div>
 	</div>
 
-	<p>Load a saved Supertag to restore its tags, sorting and filters.</p>
+	<p>Click an individual tag to add it to your active tags, or load the entire Supertag.</p>
 
 	{#if message}
 		<p class="message" aria-live="polite">{message}</p>
@@ -131,36 +202,50 @@
 	{:else}
 		<div class="search-list">
 			{#each supertags as item (item.id)}
-				<div class="search-item">
-					<button
-						type="button"
-						class="load-button"
-						onclick={() => loadSupertag(item)}
-						disabled={busy}
-					>
-						<span class="item-info">
+				<article class="search-item">
+					<div class="item-heading">
+						<div class="item-info">
 							<strong>{item.name}</strong>
 							{#if item.description}
 								<small>{item.description}</small>
 							{/if}
-						</span>
+						</div>
 
-						<small class="tag-count">
-							{item.tags.length} tags
-						</small>
-					</button>
+						<small class="tag-count">{item.tags.length} tags</small>
+					</div>
 
-					<button
-						type="button"
-						class="delete-button"
-						title={`Delete ${item.name}`}
-						aria-label={`Delete ${item.name}`}
-						onclick={() => removeSupertag(item)}
-						disabled={busy}
-					>
-						×
-					</button>
-				</div>
+					<div class="saved-tags">
+						{#each item.tags as tag}
+							<DetailedTag
+								tag={displayTag(tag)}
+								onclick={() => void addSavedTag(tag)}
+								active={activeTags.value.some((active) => active.name === tag.name)}
+							/>
+						{/each}
+					</div>
+
+					<div class="item-actions">
+						<button
+							type="button"
+							class="load-button"
+							onclick={() => void loadSupertag(item)}
+							disabled={busy}
+						>
+							Load all
+						</button>
+
+						<button
+							type="button"
+							class="delete-button"
+							title={`Delete ${item.name}`}
+							aria-label={`Delete ${item.name}`}
+							onclick={() => void removeSupertag(item)}
+							disabled={busy}
+						>
+							Delete
+						</button>
+					</div>
+				</article>
 			{/each}
 		</div>
 	{/if}
@@ -178,7 +263,9 @@
 	}
 
 	.heading,
-	.search-item {
+	.item-heading,
+	.item-actions,
+	.heading-actions {
 		display: flex;
 		align-items: center;
 		gap: 8px;
@@ -188,8 +275,10 @@
 		justify-content: space-between;
 	}
 
-	.heading > div {
+	.heading > div:first-child,
+	.item-info {
 		display: flex;
+		min-width: 0;
 		flex-direction: column;
 		gap: 3px;
 	}
@@ -199,7 +288,13 @@
 		opacity: 0.7;
 	}
 
+	.heading-actions {
+		flex-wrap: wrap;
+		justify-content: flex-end;
+	}
+
 	.heading button,
+	.load-button,
 	.delete-button {
 		min-height: 40px;
 		padding: 8px 12px;
@@ -213,34 +308,23 @@
 	.search-list {
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
+		gap: 10px;
 	}
 
 	.search-item {
-		width: 100%;
-	}
-
-	.load-button {
 		display: flex;
-		flex: 1;
-		min-width: 0;
-		align-items: center;
-		justify-content: space-between;
-		gap: 8px;
-		padding: 10px;
+		flex-direction: column;
+		gap: 10px;
+		padding: 12px;
 		border: 1px solid var(--background-2);
 		border-radius: var(--border-radius-small);
-		background: var(--background-2);
-		color: var(--text);
-		text-align: left;
-		cursor: pointer;
+	}
+
+	.item-heading {
+		justify-content: space-between;
 	}
 
 	.item-info {
-		display: flex;
-		min-width: 0;
-		flex-direction: column;
-		gap: 4px;
 		overflow-wrap: anywhere;
 	}
 
@@ -249,9 +333,23 @@
 		opacity: 0.7;
 	}
 
+	.saved-tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--small-gap);
+	}
+
+	.item-actions {
+		justify-content: flex-end;
+	}
+
+	.load-button {
+		background: var(--accent);
+		color: white;
+	}
+
 	.delete-button {
-		width: 40px;
-		font-size: 20px;
+		background: transparent;
 	}
 
 	.message {
