@@ -259,7 +259,7 @@
 				}}
 			>
 				<span class="codicon codicon-folder-opened" aria-hidden="true"></span>
-				Cloud Saved Searches
+				My Supertags
 			</button>
 		</div>
 
