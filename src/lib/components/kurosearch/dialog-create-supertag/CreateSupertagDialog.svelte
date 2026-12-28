@@ -10,7 +10,7 @@
 		blockedContent
 	} from '#lib/store';
 	import { createNewSupertagFromActiveTags } from '#lib/logic/supertags.svelte';
-	import { saveLibraryItem } from '#lib/github-library';
+	import { saveLibraryItem, type CloudSupertag } from '#lib/github-library';
 	import TextInput from '#lib/components/pure/input-text/TextInput.svelte';
 
 	interface Props {
@@ -21,57 +21,66 @@
 
 	let name = $state('');
 	let description = $state('');
+	let saving = $state(false);
+	let saveMessage = $state('');
 
 	let valid = $derived(name.trim() !== '' && activeTags.value.length > 1);
 
-	const createSupertag = async () => {
-		const tags = activeTags.value.map(({ modifier, name }) => ({
-			modifier,
-			name
-		}));
+	async function createSupertag() {
+		if (!valid || saving) return;
+
+		saving = true;
+		saveMessage = '';
+
+		// Capture the current search state BEFORE local creation clears activeTags.
+		const tags = JSON.parse(JSON.stringify(
+			activeTags.value.map(({ modifier, name }) => ({ modifier, name }))
+		));
+
+		const currentSort = JSON.parse(JSON.stringify(sort.value));
+		const currentFilter = JSON.parse(JSON.stringify(filter.value));
+		const currentBlockedContent = JSON.parse(JSON.stringify(blockedContent.value));
 
 		const now = new Date().toISOString();
 
-		const id =
-			globalThis.crypto?.randomUUID?.() ??
-			`supertag-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-
-		// Preserve the original local Supertag creation behaviour.
-		createNewSupertagFromActiveTags({
+		const localSupertag: kurosearch.Supertag = {
 			name: name.trim(),
-			description,
+			description: description.trim(),
 			tags
-		});
+		};
 
-		// Close the dialog immediately; cloud saving happens separately.
-		open = false;
+		// Preserve the original local Supertag behaviour.
+		createNewSupertagFromActiveTags(localSupertag);
 
-		// Save a separate cloud copy with the current search configuration.
+		// Save a complete snapshot to the shared GitHub library.
+		const cloudSupertag: CloudSupertag = {
+			...localSupertag,
+			id: crypto.randomUUID(),
+			sort: currentSort,
+			filter: currentFilter,
+			blocked_content: currentBlockedContent,
+			created_at: now,
+			updated_at: now
+		};
+
 		try {
-			const saved = await saveLibraryItem('supertags', {
-				id,
-				name: name.trim(),
-				description,
-				tags,
-				sort: { ...sort.value },
-				filter: { ...filter.value },
-				blocked_content: { ...blockedContent.value },
-				created_at: now,
-				updated_at: now
-			});
+			const success = await saveLibraryItem('supertags', cloudSupertag);
 
-			if (!saved) {
-				console.error('Supertag was created locally, but its GitHub save failed.');
+			if (success) {
+				saveMessage = 'Supertag created locally. GitHub accepted the cloud save request.';
 			} else {
-				console.log(`Cloud Supertag saved: ${name.trim()}`);
+				saveMessage = 'Supertag created locally, but the cloud save could not be started. Check your GitHub token.';
 			}
 		} catch (error) {
 			console.error('Cloud Supertag save failed:', error);
+			saveMessage = 'Supertag created locally, but the cloud save failed.';
+		} finally {
+			saving = false;
+			open = false;
+			name = '';
+			description = '';
 		}
-
-		name = '';
-		description = '';
-	};
+	}
 </script>
 
 <Dialog bind:open>
@@ -88,7 +97,7 @@
 		></button>
 
 		<div>
-			<label for="supertag-name"> Name </label>
+			<label for="supertag-name">Name</label>
 			<TextInput
 				bind:value={name}
 				placeholder="Descriptive name"
@@ -98,7 +107,7 @@
 		</div>
 
 		<div>
-			<label for="supertag-description"> Description </label>
+			<label for="supertag-description">Description</label>
 			<TextInput
 				bind:value={description}
 				placeholder="Short description"
@@ -108,7 +117,7 @@
 		</div>
 
 		<div>
-			<span> Tags</span>
+			<span>Tags</span>
 			<ol>
 				{#each activeTags.value as tag}
 					<DetailedTag {tag} />
@@ -118,12 +127,12 @@
 
 		<div class="last">
 			<TextButton
-				title={valid ? 'Click to create supertag' : 'Enter a valid name to continue'}
-				disabled={!valid}
+				title={valid ? 'Create and save Supertag' : 'Enter a name and add at least two tags'}
+				disabled={!valid || saving}
 				class="mixin-accent"
 				onclick={createSupertag}
 			>
-				Create supertag
+				{saving ? 'Saving...' : 'Create Supertag'}
 			</TextButton>
 		</div>
 	</section>
