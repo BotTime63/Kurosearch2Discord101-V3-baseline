@@ -4,6 +4,7 @@
 	import { keybindsVideo, keybindSearch } from '#lib/logic/keybinds/keyboard-utils';
 	import { getFirstPage } from '#lib/logic/search.svelte';
 	import { onMount } from 'svelte';
+	import { base } from '$app/paths';
 	import LynxMain from '../LynxMain.svelte';
 
 	import {
@@ -168,7 +169,6 @@
 	};
 
 	onMount(() => {
-		// Request GitHub authentication immediately when the page opens.
 		void requestGitHubToken();
 
 		if (results.value.postCount === 0) {
@@ -233,6 +233,15 @@
 			>
 				<span class="codicon codicon-sync" aria-hidden="true"></span>
 			</button>
+
+			<a
+				class="quick-action favourites-navigation"
+				href={`${base}/favourites`}
+				title="Open your Favourites page"
+				aria-label={`Open your Favourites page (${favouritePostsStore.posts.length} saved)`}
+			>
+				<span class="codicon codicon-heart-filled" aria-hidden="true"></span>
+			</a>
 		</div>
 
 		<div class="utility-actions">
@@ -429,12 +438,13 @@
 		background: var(--background-1);
 		color: var(--text);
 		font-size: 18px;
+		text-decoration: none;
 		cursor: pointer;
 		-webkit-tap-highlight-color: transparent;
 		transition: background 0.15s ease, transform 0.1s ease;
 	}
 
-	.quick-action:active:not(:disabled) {
+	.quick-action:active {
 		transform: scale(0.96);
 		background: var(--background-2);
 	}
@@ -442,6 +452,19 @@
 	.quick-action:disabled {
 		opacity: 0.45;
 		cursor: not-allowed;
+	}
+
+	.favourites-navigation {
+		color: #a855f7;
+		border-color: #a855f7;
+	}
+
+	.favourites-navigation:hover {
+		background: rgb(168 85 247 / 12%);
+	}
+
+	.favourites-navigation .codicon {
+		font-size: 21px;
 	}
 
 	.quick-action:focus-visible,
