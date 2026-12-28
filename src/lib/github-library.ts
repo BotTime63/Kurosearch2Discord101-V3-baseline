@@ -2,8 +2,10 @@
 import { dispatchWorkflow } from './github-favourites';
 import type { FilterData, SortData } from '#lib/store';
 
-const LIBRARY_URL =
-	'https://raw.githubusercontent.com/BotTime63/Kurosearch2Discord101-V3-baseline/main/data/saved-searches.json';
+const LIBRARY_URLS = [
+	'https://raw.githubusercontent.com/BotTime63/Kurosearch2Discord101-V3-baseline/main/data/saved-searches.json',
+	'https://cdn.jsdelivr.net/gh/BotTime63/Kurosearch2Discord101-V3-baseline@main/data/saved-searches.json'
+];
 
 export type KurosearchLibraryCollection = 'saved_searches' | 'supertags';
 
@@ -36,25 +38,38 @@ export type KurosearchLibrary = {
 };
 
 export async function loadKurosearchLibrary(): Promise<KurosearchLibrary> {
-	const response = await fetch(`${LIBRARY_URL}?t=${Date.now()}`, {
-		cache: 'no-store'
-	});
+	const errors: string[] = [];
 
-	if (!response.ok) {
-		throw new Error(`Could not load Kurosearch Library (${response.status}).`);
+	for (const url of LIBRARY_URLS) {
+		try {
+			const response = await fetch(`${url}?t=${Date.now()}`, {
+				cache: 'no-store'
+			});
+
+			if (!response.ok) {
+				errors.push(`${url}: HTTP ${response.status}`);
+				continue;
+			}
+
+			const data = await response.json();
+
+			return {
+				version: data.version ?? 1,
+				saved_searches: Array.isArray(data.saved_searches)
+					? data.saved_searches
+					: [],
+				supertags: Array.isArray(data.supertags)
+					? data.supertags
+					: []
+			};
+		} catch (error) {
+			errors.push(
+				`${url}: ${error instanceof Error ? error.message : String(error)}`
+			);
+		}
 	}
 
-	const data = await response.json();
-
-	return {
-		version: data.version ?? 1,
-		saved_searches: Array.isArray(data.saved_searches)
-			? data.saved_searches
-			: [],
-		supertags: Array.isArray(data.supertags)
-			? data.supertags
-			: []
-	};
+	throw new Error(`Could not load Kurosearch Library. ${errors.join(' | ')}`);
 }
 
 export type KurosearchLibraryItem = {
