@@ -1,10 +1,10 @@
 {
   "status": "success",
-  "queue_count": 7,
-  "last_attempt_at": "2026-12-28T03:27:52.815Z",
-  "last_success_at": "2026-12-28T03:28:18.351Z",
-  "last_message": "Successfully sent 4 favourites.",
+  "queue_count": 0,
+  "last_attempt_at": "2026-12-28T05:09:09.370Z",
+  "last_success_at": "2026-12-28T05:10:00.616Z",
+  "last_message": "Successfully sent 7 favourites.",
   "failed_post_id": null,
-  "completed_posts": 4,
+  "completed_posts": 7,
   "previous_post_completed": true
 }
