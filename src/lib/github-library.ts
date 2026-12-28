@@ -2,10 +2,8 @@
 import { dispatchWorkflow } from './github-favourites';
 import type { FilterData, SortData } from '#lib/store';
 
-const LIBRARY_URLS = [
-	'https://raw.githubusercontent.com/BotTime63/Kurosearch2Discord101-V3-baseline/main/data/saved-searches.json',
-	'https://cdn.jsdelivr.net/gh/BotTime63/Kurosearch2Discord101-V3-baseline@main/data/saved-searches.json'
-];
+const LIBRARY_API_URL =
+	'https://api.github.com/repos/BotTime63/Kurosearch2Discord101-V3-baseline/contents/data/saved-searches.json';
 
 export type KurosearchLibraryCollection = 'saved_searches' | 'supertags';
 
@@ -38,38 +36,32 @@ export type KurosearchLibrary = {
 };
 
 export async function loadKurosearchLibrary(): Promise<KurosearchLibrary> {
-	const errors: string[] = [];
-
-	for (const url of LIBRARY_URLS) {
-		try {
-			const response = await fetch(`${url}?t=${Date.now()}`, {
-				cache: 'no-store'
-			});
-
-			if (!response.ok) {
-				errors.push(`${url}: HTTP ${response.status}`);
-				continue;
-			}
-
-			const data = await response.json();
-
-			return {
-				version: data.version ?? 1,
-				saved_searches: Array.isArray(data.saved_searches)
-					? data.saved_searches
-					: [],
-				supertags: Array.isArray(data.supertags)
-					? data.supertags
-					: []
-			};
-		} catch (error) {
-			errors.push(
-				`${url}: ${error instanceof Error ? error.message : String(error)}`
-			);
+	const response = await fetch(`${LIBRARY_API_URL}?ref=main`, {
+		method: 'GET',
+		cache: 'no-store',
+		headers: {
+			Accept: 'application/vnd.github.raw+json',
+			'X-GitHub-Api-Version': '2022-11-28'
 		}
+	});
+
+	if (!response.ok) {
+		throw new Error(
+			`GitHub API returned HTTP ${response.status}: ${response.statusText}`
+		);
 	}
 
-	throw new Error(`Could not load Kurosearch Library. ${errors.join(' | ')}`);
+	const data = await response.json();
+
+	return {
+		version: data.version ?? 1,
+		saved_searches: Array.isArray(data.saved_searches)
+			? data.saved_searches
+			: [],
+		supertags: Array.isArray(data.supertags)
+			? data.supertags
+			: []
+	};
 }
 
 export type KurosearchLibraryItem = {
