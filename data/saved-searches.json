@@ -106,6 +106,41 @@
       },
       "created_at": "2026-12-28T00:17:51.908Z",
       "updated_at": "2026-12-28T00:17:51.908Z"
+    },
+    {
+      "id": "c3d0cb8b-5001-45fb-8661-7ab80d5cb6f8",
+      "name": "Naruto 500",
+      "description": "Naruto 500",
+      "tags": [
+        {
+          "modifier": "+",
+          "name": "naruto (series)"
+        },
+        {
+          "modifier": "+",
+          "name": "breeding"
+        }
+      ],
+      "sort": {
+        "property": "id",
+        "direction": "desc"
+      },
+      "filter": {
+        "scoreValue": 500,
+        "scoreComparator": ">=",
+        "rating": "all"
+      },
+      "blocked_content": {
+        "AI-Generated": false,
+        "Animal-Related": false,
+        "Non-Consentual": false,
+        "Gore": false,
+        "Scat": false,
+        "Vore": false,
+        "Incest": false
+      },
+      "created_at": "2026-12-28T00:30:17.101Z",
+      "updated_at": "2026-12-28T00:30:17.101Z"
     }
   ]
 }
