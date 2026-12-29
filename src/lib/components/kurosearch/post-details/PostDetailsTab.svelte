@@ -1,3 +1,4 @@
+
 <script lang="ts">
 	import { formatCount } from '#lib/logic/format-count';
 	import { getSourcesForPost } from '#lib/logic/svelte/sources.svelte';
@@ -9,9 +10,13 @@
 
 	interface Props {
 		post: kurosearch.Post;
+		hideTagsTab?: boolean;
 	}
 
-	let { post }: Props = $props();
+	let {
+		post,
+		hideTagsTab = false
+	}: Props = $props();
 
 	let openTab: string | undefined = $state(undefined);
 
@@ -28,6 +33,7 @@
 		type="button"
 		role="tab"
 		name={tab}
+		data-tab={tab}
 		aria-selected={open}
 		aria-controls={tab}
 		class="mixin-shape-item mixin-secondary mixin-hover mixin-icon-text {icon}"
@@ -41,14 +47,19 @@
 <div class="summary">
 	<RelativeTime value={post.change} />
 	<Score {post} />
+
 	{#if post.comment_count}
 		{@render button('comments', 'codicon codicon-comment', post.comment_count)}
 	{/if}
+
 	{@render button('links', 'codicon codicon-link', links.length)}
-	{@render button('tags', 'codicon codicon-tag', post.tags.length)}
+
+	{#if !hideTagsTab}
+		{@render button('tags', 'codicon codicon-tag', post.tags.length)}
+	{/if}
 </div>
 
-{#if openTab === 'tags'}
+{#if openTab === 'tags' && !hideTagsTab}
 	<PostDetailsTagList tags={post.tags} />
 {:else if openTab === 'comments'}
 	<Comments id={post.id} />
