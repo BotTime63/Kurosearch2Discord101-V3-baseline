@@ -1,7 +1,10 @@
+
 import { isValidUrl } from '../url-utils';
 
+const KUROSEARCH_ORIGIN = 'https://kurosearch.com';
+
 export const getSourcesForPost = (post: kurosearch.Post) => [
-	new URL(`${window.location.origin}/post?id=${post.id}`),
+	new URL(`${KUROSEARCH_ORIGIN}/post?id=${post.id}`),
 	new URL(`https://rule34.xxx/index.php?page=post&s=view&id=${post.id}`),
 	new URL(post.file_url),
 	...(post.source
