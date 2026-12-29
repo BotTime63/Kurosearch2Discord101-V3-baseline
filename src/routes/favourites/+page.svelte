@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import SingleColumnPost from '#lib/components/kurosearch/post/SingleColumnPost.svelte';
+	import FullscreenPost from '#lib/components/kurosearch/post-fullscreen/FullscreenPost.svelte';
 	import SimpleTag from '#lib/components/kurosearch/tag-simple/SimpleTag.svelte';
 	import PageGeneric from '#lib/components/pure/page-generic/PageGeneric.svelte';
 	import Preference from '#lib/components/pure/preference/Preference.svelte';
@@ -57,6 +58,11 @@
 	let randomOrder = $state<number[]>([]);
 	let randomSeenIds = $state<number[]>([]);
 	let pendingSeenIds = $state<number[]>([]);
+
+	// Favourites fullscreen viewer
+	let fullscreenOpen = $state(false);
+	let fullscreenIndex = $state(0);
+	let fullscreenStartAt = $state<number | undefined>(undefined);
 
 	let message = $derived.by(() => {
 		if (favouritePostsStore.ids.size === 0) {
@@ -394,6 +400,22 @@
 		};
 	}
 
+	// Open the fullscreen viewer at the post's position in displayedPosts.
+	function openFullscreen(index: number, currentTime?: number) {
+		if (index < 0 || index >= displayedPosts.length) return;
+
+		fullscreenIndex = index;
+		fullscreenStartAt = currentTime;
+		fullscreenOpen = true;
+	}
+
+	// FullscreenPost reports the final index when it closes.
+	function closeFullscreen(index: number) {
+		fullscreenIndex = index;
+		fullscreenOpen = false;
+		fullscreenStartAt = undefined;
+	}
+
 	onMount(() => {
 		let cancelled = false;
 
@@ -559,38 +581,22 @@
 			<div class="filter-grid">
 				<label class="filter-field">
 					Minimum Score
-					<input
-						type="number"
-						bind:value={minScore}
-						placeholder="Any score"
-					/>
+					<input type="number" bind:value={minScore} placeholder="Any score" />
 				</label>
 
 				<label class="filter-field">
 					Maximum Score
-					<input
-						type="number"
-						bind:value={maxScore}
-						placeholder="Any score"
-					/>
+					<input type="number" bind:value={maxScore} placeholder="Any score" />
 				</label>
 
 				<label class="filter-field">
 					Minimum Post ID
-					<input
-						type="number"
-						bind:value={minPostId}
-						placeholder="Any ID"
-					/>
+					<input type="number" bind:value={minPostId} placeholder="Any ID" />
 				</label>
 
 				<label class="filter-field">
 					Maximum Post ID
-					<input
-						type="number"
-						bind:value={maxPostId}
-						placeholder="Any ID"
-					/>
+					<input type="number" bind:value={maxPostId} placeholder="Any ID" />
 				</label>
 
 				<label class="filter-field">
@@ -813,7 +819,7 @@
 				<p>No posts match your current filters.</p>
 			{:else}
 				<ol class="single-column">
-					{#each displayedPosts as post (post.id)}
+					{#each displayedPosts as post, i (post.id)}
 						<li
 							use:trackRandomSeen={{
 								id: post.id,
@@ -822,13 +828,24 @@
 						>
 							<SingleColumnPost
 								{post}
-								onfullscreen={() => {}}
+								onfullscreen={(currentTime) =>
+									openFullscreen(i, currentTime)}
 							/>
 						</li>
 					{/each}
 				</ol>
 			{/if}
 		</Preference>
+	{/if}
+
+	{#if fullscreenOpen && displayedPosts.length > 0}
+		<FullscreenPost
+			index={Math.min(fullscreenIndex, displayedPosts.length - 1)}
+			onendreached={() => {}}
+			onclose={closeFullscreen}
+			startAt={fullscreenStartAt}
+			posts={displayedPosts}
+		/>
 	{/if}
 </PageGeneric>
 
