@@ -1,3 +1,4 @@
+
 <script lang="ts">
 	import { observer } from '#lib/logic/attachments/observer';
 	import { results } from '#lib/store';
@@ -11,19 +12,39 @@
 		startAt?: number;
 		ondetails: () => void;
 		onVisible: (index: number) => void;
+		posts?: kurosearch.Post[];
 	}
 
-	let { offset, step, index, startAt, onended, ondetails, onVisible }: Props = $props();
+	let {
+		offset,
+		step,
+		index,
+		startAt,
+		onended,
+		ondetails,
+		onVisible,
+		posts
+	}: Props = $props();
 
-	let thisIndex = $derived(Math.round((index - offset) / step) * step + offset);
-	let actualStartAt = $derived(thisIndex == index ? startAt : undefined);
+	const currentPosts = $derived(posts ?? results.value.posts);
+
+	let thisIndex = $derived(
+		Math.round((index - offset) / step) * step + offset
+	);
+
+	let actualStartAt = $derived(
+		thisIndex === index ? startAt : undefined
+	);
 
 	const intersectionObserver = new IntersectionObserver(
 		(entries) => {
 			if (entries.length > 1) {
 				console.warn('Multiple entries in intersection observer', entries);
 			}
-			entries.filter((entry) => entry.isIntersecting).forEach(() => onVisible(thisIndex));
+
+			entries
+				.filter((entry) => entry.isIntersecting)
+				.forEach(() => onVisible(thisIndex));
 		},
 		{
 			root: null,
@@ -33,13 +54,19 @@
 	);
 </script>
 
-{#if thisIndex >= 0 && thisIndex < results.value.posts.length}
-	{@const post = results.value.posts[thisIndex]}
-	<!-- <p style="left:calc({offset} * 33vw);" class:active={thisIndex === index}>
-		[DEBUG {offset}]<br />IDX: {index}<br />DISP: {thisIndex}
-	</p> -->
-	<div {@attach observer(intersectionObserver)} style="--post-index:{thisIndex};">
-		<FullscreenMedia {post} {onended} startAt={actualStartAt} {ondetails} />
+{#if thisIndex >= 0 && thisIndex < currentPosts.length}
+	{@const post = currentPosts[thisIndex]}
+
+	<div
+		{@attach observer(intersectionObserver)}
+		style="--post-index:{thisIndex};"
+	>
+		<FullscreenMedia
+			{post}
+			{onended}
+			startAt={actualStartAt}
+			{ondetails}
+		/>
 	</div>
 {/if}
 
@@ -47,6 +74,7 @@
 	div {
 		--post-index: default 0;
 		--post-offset: calc(var(--post-index) * 100lvh);
+
 		transform: translateY(var(--post-offset));
 		position: absolute;
 		left: 0;
@@ -67,15 +95,4 @@
 			height: 0px;
 		}
 	}
-
-	/* p {
-		position: sticky;
-		top: 0;
-		width: 30vw;
-	}
-
-	.active {
-		font-weight: bold;
-		color: yellow;
-	} */
 </style>
