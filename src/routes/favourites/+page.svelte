@@ -37,8 +37,6 @@
 	let expandedTagPostIds = $state<number[]>([]);
 
 	let postSort = $state<PostSort>('newest');
-	let minScore = $state('');
-	let maxScore = $state('');
 	let ratingFilter = $state('all');
 	let postLimit = $state('25');
 
@@ -61,45 +59,6 @@
 		if (count === 0) return 'No favourites saved yet.';
 		if (count === 1) return '1 favourite saved.';
 		return `${count} favourites saved.`;
-	});
-
-	// Only accept complete, safe integer values.
-	// Empty input means no score limit.
-	function numberOrNull(value: string): number | null {
-		const trimmed = value.trim();
-
-		if (trimmed === '') return null;
-		if (!/^-?\d+$/.test(trimmed)) return null;
-
-		const number = Number(trimmed);
-
-		return Number.isSafeInteger(number) ? number : null;
-	}
-
-	const minimumScore = $derived(numberOrNull(minScore));
-	const maximumScore = $derived(numberOrNull(maxScore));
-
-	const scoreInputInvalid = $derived(
-		(minScore.trim() !== '' && minimumScore === null) ||
-		(maxScore.trim() !== '' && maximumScore === null)
-	);
-
-	const scoreRangeInvalid = $derived(
-		minimumScore !== null &&
-		maximumScore !== null &&
-		minimumScore > maximumScore
-	);
-
-	const scoreFilterMessage = $derived.by(() => {
-		if (scoreInputInvalid) {
-			return 'Enter a valid whole number for each score limit.';
-		}
-
-		if (scoreRangeInvalid) {
-			return 'Minimum score cannot be greater than maximum score.';
-		}
-
-		return '';
 	});
 
 	function getPostScore(post: kurosearch.Post): number {
@@ -151,7 +110,6 @@
 
 	function postHasSelectedTag(post: kurosearch.Post): boolean {
 		if (!selectedFavouriteTag) return true;
-
 		if (!Array.isArray(post.tags)) return false;
 
 		return post.tags.some(
@@ -174,7 +132,6 @@
 			? null
 			: { name: tag.name, type: tag.type };
 
-		// Start the newly filtered collection from its beginning.
 		if (randomEnabled) {
 			randomSeenIds = [];
 			pendingSeenIds = [];
@@ -199,15 +156,7 @@
 	}
 
 	const filteredPosts = $derived.by(() => {
-		// Invalid ranges never get applied.
-		if (scoreInputInvalid || scoreRangeInvalid) return [];
-
 		return favouritePostsStore.posts.filter((post) => {
-			const score = getPostScore(post);
-
-			if (minimumScore !== null && score < minimumScore) return false;
-			if (maximumScore !== null && score > maximumScore) return false;
-
 			if (ratingFilter !== 'all' && post.rating !== ratingFilter) {
 				return false;
 			}
@@ -362,8 +311,6 @@
 	function resetFilters() {
 		selectedFavouriteTag = null;
 		expandedTagPostIds = [];
-		minScore = '';
-		maxScore = '';
 		ratingFilter = 'all';
 		postLimit = '25';
 		postSort = 'newest';
@@ -677,30 +624,6 @@
 					</label>
 
 					<label>
-						<span>Minimum score</span>
-						<input
-							type="text"
-							inputmode="numeric"
-							autocomplete="off"
-							bind:value={minScore}
-							placeholder="Any"
-							aria-invalid={minScore.trim() !== '' && minimumScore === null}
-						/>
-					</label>
-
-					<label>
-						<span>Maximum score</span>
-						<input
-							type="text"
-							inputmode="numeric"
-							autocomplete="off"
-							bind:value={maxScore}
-							placeholder="Any"
-							aria-invalid={maxScore.trim() !== '' && maximumScore === null}
-						/>
-					</label>
-
-					<label>
 						<span>Posts to display</span>
 						<select bind:value={postLimit}>
 							<option value="10">10 posts</option>
@@ -711,10 +634,6 @@
 						</select>
 					</label>
 				</div>
-
-				{#if scoreFilterMessage}
-					<p class="score-error" role="alert">{scoreFilterMessage}</p>
-				{/if}
 
 				<p class="result-count">
 					Showing {displayedPosts.length} of {filteredPosts.length}
@@ -827,6 +746,7 @@
 							>
 								<SingleColumnPost
 									{post}
+									hideTagsTab
 									onfullscreen={(currentTime) => openFullscreen(i, currentTime)}
 								/>
 
@@ -1037,7 +957,6 @@
 		font-weight: 600;
 	}
 
-	.control-grid input,
 	.control-grid select {
 		box-sizing: border-box;
 		width: 100%;
@@ -1049,16 +968,6 @@
 		background: var(--background-2);
 		color: var(--text);
 		font: inherit;
-	}
-
-	.control-grid input[aria-invalid='true'] {
-		border-color: #d66;
-	}
-
-	.score-error {
-		margin: 0;
-		color: #d66;
-		font-size: var(--text-size-small);
 	}
 
 	.result-count {
