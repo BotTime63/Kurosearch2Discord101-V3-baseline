@@ -1,3 +1,4 @@
+
 <script lang="ts">
 	import IconButton from '#lib/components/pure/button-icon/IconButton.svelte';
 	import Fullscreen from '#lib/components/pure/fullscreen/Fullscreen.svelte';
@@ -8,15 +9,23 @@
 		onendreached: () => void;
 		onclose: (index: number) => void;
 		startAt?: number;
+		posts?: kurosearch.Post[];
 	}
 
-	let { index, onendreached, onclose: handleOnClose, startAt }: Props = $props();
+	let {
+		index,
+		onendreached,
+		onclose: handleOnClose,
+		startAt,
+		posts
+	}: Props = $props();
 
 	const onclose = () => handleOnClose(index);
 </script>
 
 <Fullscreen {onclose}>
-	<FullscreenScroller bind:index {onendreached} {startAt} />
+	<FullscreenScroller bind:index {onendreached} {startAt} {posts} />
+
 	<IconButton class="mixin-invisible button-close" onclick={onclose}>
 		<i class="codicon codicon-close"></i>
 	</IconButton>
