@@ -1,3 +1,4 @@
+
 export const TAG_FILTER_OPTIONS = Object.freeze({
 	all: 'All Tags',
 	artist: 'Artists',
@@ -6,100 +7,115 @@ export const TAG_FILTER_OPTIONS = Object.freeze({
 	metadata: 'Metadata Tags',
 	tag: 'General Tags'
 });
+
 export const TAG_SORT_OPTIONS = Object.freeze({
-	ratio: 'Ratio',
-	count: 'Count'
+	count: 'Most common'
 });
+
 export const TAG_LIMIT_OPTIONS = Object.freeze({
-	'10': 'Top 10',
-	'20': 'Top 20',
 	all: 'Show All'
 });
 
 export type TagTypeFilter = keyof typeof TAG_FILTER_OPTIONS;
 export type FavouriteTagSort = keyof typeof TAG_SORT_OPTIONS;
 export type FavouriteTagLimit = keyof typeof TAG_LIMIT_OPTIONS;
-export type FavouriteTag = kurosearch.Tag & { inFavourites: number };
 
-const TAG_TYPE_ORDINALS: Record<kurosearch.TagType, number> = Object.freeze({
-	supertag: 0,
-	artist: 1,
-	character: 2,
-	copyright: 3,
-	source: 4,
-	metadata: 5,
-	rating: 6,
-	tag: 7,
-	general: 8,
-	ambiguous: 9
-});
+export type FavouriteTag = kurosearch.Tag & {
+	inFavourites: number;
+};
 
-export const tagTypeOrdinal = (tagType: kurosearch.TagType): number => {
-	if (!(tagType in TAG_TYPE_ORDINALS)) {
-		console.warn(`Unknown tag type: ${tagType}`);
-	}
-	return TAG_TYPE_ORDINALS[tagType] ?? 10;
+const TAG_TYPE_ORDER: Record<string, number> = {
+	artist: 0,
+	character: 1,
+	copyright: 2,
+	source: 3,
+	metadata: 4,
+	rating: 5,
+	tag: 6,
+	general: 7,
+	ambiguous: 8,
+	supertag: 9
+};
+
+export const tagTypeOrdinal = (type: kurosearch.TagType): number => {
+	return TAG_TYPE_ORDER[type] ?? 10;
 };
 
 export const countTagsOnPosts = (
 	posts: kurosearch.Post[],
-	filter: TagTypeFilter
-): Record<string, FavouriteTag> =>
-	posts.reduce(
-		(acc, post) => {
-			const postTags =
-				filter === 'all' ? post.tags : post.tags.filter((tag) => tag.type === filter);
+	filter: TagTypeFilter = 'all'
+): Record<string, FavouriteTag> => {
+	const counts: Record<string, FavouriteTag> = {};
 
-			postTags.forEach((tag) => {
-				if (!(tag.name in acc)) {
-					acc[tag.name] = { ...tag, inFavourites: 0 };
-				}
-				acc[tag.name].inFavourites += 1;
-			});
+	for (const post of posts) {
+		if (!Array.isArray(post.tags)) continue;
 
-			return acc;
-		},
-		{} as Record<string, FavouriteTag>
-	);
+		// Prevent duplicate tags on one post from inflating the count.
+		const seenOnPost = new Set<string>();
 
-export const orderTags = (tagCounts: Record<string, FavouriteTag>, sort: FavouriteTagSort) => {
-	switch (sort) {
-		case 'ratio':
-			return orderByRelativePopularity(tagCounts);
-		case 'count':
-			return orderByCount(tagCounts);
-		default:
-			return [];
+		for (const tag of post.tags) {
+			if (!tag || typeof tag.name !== 'string') continue;
+
+			if (filter !== 'all' && tag.type !== filter) continue;
+
+			const name = tag.name.trim();
+			if (!name) continue;
+
+			const key = `${tag.type}:${name.toLowerCase()}`;
+
+			if (seenOnPost.has(key)) continue;
+			seenOnPost.add(key);
+
+			if (!counts[key]) {
+				counts[key] = {
+					...tag,
+					name,
+					inFavourites: 0
+				};
+			}
+
+			counts[key].inFavourites += 1;
+		}
 	}
+
+	return counts;
 };
 
-export const orderByRelativePopularity = (tagCounts: Record<string, FavouriteTag>) => {
-	return Object.values(tagCounts)
-		.filter((tag) => tag.inFavourites > 1)
-		.sort((a, b) => b.inFavourites / b.count - a.inFavourites / a.count);
-};
-
-export const orderByCount = (tagCounts: Record<string, FavouriteTag>) => {
+export const orderByCount = (
+	tagCounts: Record<string, FavouriteTag>
+): FavouriteTag[] => {
 	return Object.values(tagCounts).sort((a, b) => {
 		if (b.inFavourites !== a.inFavourites) {
 			return b.inFavourites - a.inFavourites;
 		}
-		return tagTypeOrdinal(a.type) - tagTypeOrdinal(b.type);
+
+		const typeDifference =
+			tagTypeOrdinal(a.type) - tagTypeOrdinal(b.type);
+
+		if (typeDifference !== 0) return typeDifference;
+
+		return a.name.localeCompare(b.name);
 	});
 };
 
-export const limitTags = (tags: FavouriteTag[], limit: FavouriteTagLimit) => {
-	return limit === 'all' ? tags : tags.slice(0, parseInt(limit));
+export const orderTags = (
+	tagCounts: Record<string, FavouriteTag>
+): FavouriteTag[] => {
+	return orderByCount(tagCounts);
+};
+
+export const limitTags = (
+	tags: FavouriteTag[],
+	limit: FavouriteTagLimit = 'all'
+): FavouriteTag[] => {
+	return limit === 'all' ? tags : tags;
 };
 
 export const computeFavourteTags = (
 	posts: kurosearch.Post[],
-	filter: TagTypeFilter,
-	sort: FavouriteTagSort,
-	limit: FavouriteTagLimit
+	filter: TagTypeFilter = 'all',
+	_sort: FavouriteTagSort = 'count',
+	_limit: FavouriteTagLimit = 'all'
 ): FavouriteTag[] => {
-	const filtered = countTagsOnPosts(posts, filter);
-	const ordered = orderTags(filtered, sort);
-	const limited = limitTags(ordered, limit);
-	return limited;
+	return orderByCount(countTagsOnPosts(posts, filter));
 };
