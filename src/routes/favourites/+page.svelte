@@ -6,17 +6,9 @@
 	import SimpleTag from '#lib/components/kurosearch/tag-simple/SimpleTag.svelte';
 	import PageGeneric from '#lib/components/pure/page-generic/PageGeneric.svelte';
 	import { favouritePostsStore } from '#lib/store/favourite-posts.state.svelte';
-	import { activeTags } from '#lib/store';
-	import { addOrReplace, removeByName } from '#lib/logic/array-ops';
 
 	import {
-		computeFavourteTags as computeFavouriteTags,
-		TAG_FILTER_OPTIONS,
-		TAG_LIMIT_OPTIONS,
-		TAG_SORT_OPTIONS,
-		type FavouriteTagLimit,
-		type FavouriteTagSort,
-		type TagTypeFilter
+		computeFavourteTags as computeFavouriteTags
 	} from './favourite-tags';
 
 	import {
@@ -38,21 +30,19 @@
 		seen: number[];
 	};
 
+	type SelectedTag = {
+		name: string;
+		type: kurosearch.TagType;
+	};
+
 	const RANDOM_PROGRESS_KEY = 'kurosearch_favourites_random_progress_v1';
 
-	let tagFilter = $state<TagTypeFilter>('all');
-	let tagSort = $state<FavouriteTagSort>('count');
-	let tagLimit = $state<FavouriteTagLimit>('20');
+	let selectedFavouriteTag = $state<SelectedTag | null>(null);
 
 	let postSort = $state<PostSort>('newest');
-
 	let minScore = $state('');
 	let maxScore = $state('');
-	let minPostId = $state('');
-	let maxPostId = $state('');
 	let ratingFilter = $state('all');
-	let includeTags = $state('');
-	let excludeTags = $state('');
 	let postLimit = $state('25');
 
 	let actionBusy = $state(false);
@@ -77,12 +67,7 @@
 	});
 
 	const favouriteTags = $derived(
-		computeFavouriteTags(
-			favouritePostsStore.posts,
-			tagFilter,
-			tagSort,
-			tagLimit
-		)
+		computeFavouriteTags(favouritePostsStore.posts)
 	);
 
 	function numberOrNull(value: string): number | null {
@@ -92,33 +77,49 @@
 		return Number.isFinite(number) ? number : null;
 	}
 
-	function parseTagList(value: string): string[] {
-		return value
-			.split(/[,\n]/)
-			.map((tag) => tag.trim().toLowerCase())
-			.filter(Boolean);
-	}
-
 	function getPostScore(post: kurosearch.Post): number {
 		return Number.isFinite(post.score) ? post.score : 0;
 	}
 
 	function getSavedTime(post: kurosearch.Post): number {
-		const indexedAt = (post as kurosearch.Post & { indexedAt?: Date | string }).indexedAt;
+		const indexedAt = (
+			post as kurosearch.Post & { indexedAt?: Date | string }
+		).indexedAt;
+
 		if (!indexedAt) return 0;
 
 		const timestamp = new Date(indexedAt).getTime();
 		return Number.isFinite(timestamp) ? timestamp : 0;
 	}
 
+	function postHasSelectedTag(post: kurosearch.Post): boolean {
+		if (!selectedFavouriteTag) return true;
+		if (!Array.isArray(post.tags)) return false;
+
+		return post.tags.some(
+			(tag) =>
+				tag.type === selectedFavouriteTag?.type &&
+				tag.name.toLowerCase() === selectedFavouriteTag?.name.toLowerCase()
+		);
+	}
+
+	function toggleFavouriteTag(tag: kurosearch.Tag) {
+		const isAlreadySelected =
+			selectedFavouriteTag?.type === tag.type &&
+			selectedFavouriteTag.name.toLowerCase() === tag.name.toLowerCase();
+
+		selectedFavouriteTag = isAlreadySelected
+			? null
+			: { name: tag.name, type: tag.type };
+	}
+
+	function clearFavouriteTag() {
+		selectedFavouriteTag = null;
+	}
+
 	const filteredPosts = $derived.by(() => {
 		const minimumScore = numberOrNull(minScore);
 		const maximumScore = numberOrNull(maxScore);
-		const minimumId = numberOrNull(minPostId);
-		const maximumId = numberOrNull(maxPostId);
-
-		const requiredTags = parseTagList(includeTags);
-		const blockedTags = parseTagList(excludeTags);
 
 		return favouritePostsStore.posts.filter((post) => {
 			const score = getPostScore(post);
@@ -126,24 +127,11 @@
 			if (minimumScore !== null && score < minimumScore) return false;
 			if (maximumScore !== null && score > maximumScore) return false;
 
-			if (minimumId !== null && post.id < minimumId) return false;
-			if (maximumId !== null && post.id > maximumId) return false;
-
 			if (ratingFilter !== 'all' && post.rating !== ratingFilter) {
 				return false;
 			}
 
-			const postTagNames = Array.isArray(post.tags)
-				? post.tags.map((tag) => tag.name.toLowerCase())
-				: [];
-
-			if (!requiredTags.every((tag) => postTagNames.includes(tag))) {
-				return false;
-			}
-
-			if (blockedTags.some((tag) => postTagNames.includes(tag))) {
-				return false;
-			}
+			if (!postHasSelectedTag(post)) return false;
 
 			return true;
 		});
@@ -291,13 +279,10 @@
 	}
 
 	function resetFilters() {
+		selectedFavouriteTag = null;
 		minScore = '';
 		maxScore = '';
-		minPostId = '';
-		maxPostId = '';
 		ratingFilter = 'all';
-		includeTags = '';
-		excludeTags = '';
 		postLimit = '25';
 		postSort = 'newest';
 
@@ -573,8 +558,8 @@
 			<section class="panel">
 				<div class="section-heading">
 					<div>
-						<h3>Browse and filter</h3>
-						<p>Choose what appears in your favourites feed.</p>
+						<h3>Browse favourites</h3>
+						<p>Sort and narrow down your collection.</p>
 					</div>
 					<button type="button" class="text-button" onclick={resetFilters}>
 						Reset
@@ -585,8 +570,8 @@
 					<label>
 						<span>Sort posts</span>
 						<select bind:value={postSort}>
-							<option value="newest">Newest post first</option>
-							<option value="oldest">Oldest post first</option>
+							<option value="newest">Newest first</option>
+							<option value="oldest">Oldest first</option>
 							<option value="score-high">Like score: highest first</option>
 							<option value="score-low">Like score: lowest first</option>
 							<option value="recently-favourited">Recently favourited</option>
@@ -605,22 +590,24 @@
 
 					<label>
 						<span>Minimum score</span>
-						<input type="number" bind:value={minScore} placeholder="Any" />
+						<input
+							type="number"
+							step="1"
+							inputmode="numeric"
+							bind:value={minScore}
+							placeholder="Any"
+						/>
 					</label>
 
 					<label>
 						<span>Maximum score</span>
-						<input type="number" bind:value={maxScore} placeholder="Any" />
-					</label>
-
-					<label>
-						<span>Minimum post ID</span>
-						<input type="number" bind:value={minPostId} placeholder="Any" />
-					</label>
-
-					<label>
-						<span>Maximum post ID</span>
-						<input type="number" bind:value={maxPostId} placeholder="Any" />
+						<input
+							type="number"
+							step="1"
+							inputmode="numeric"
+							bind:value={maxScore}
+							placeholder="Any"
+						/>
 					</label>
 
 					<label>
@@ -632,26 +619,6 @@
 							<option value="100">100 posts</option>
 							<option value="all">All posts</option>
 						</select>
-					</label>
-
-					<label class="wide">
-						<span>Include tags</span>
-						<input
-							type="text"
-							bind:value={includeTags}
-							placeholder="blue_hair, smile"
-						/>
-						<small>Every listed tag must be present.</small>
-					</label>
-
-					<label class="wide">
-						<span>Exclude tags</span>
-						<input
-							type="text"
-							bind:value={excludeTags}
-							placeholder="gore, watermark"
-						/>
-						<small>Posts containing any listed tag are hidden.</small>
 					</label>
 				</div>
 
@@ -715,62 +682,45 @@
 				<div class="section-heading">
 					<div>
 						<h3>Tags in your favourites</h3>
-						<p>Tap a tag to add or remove it from your active search tags.</p>
+						<p>Tap a tag to show only favourites containing it.</p>
 					</div>
+
+					{#if selectedFavouriteTag}
+						<button
+							type="button"
+							class="text-button"
+							onclick={clearFavouriteTag}
+						>
+							Clear tag
+						</button>
+					{/if}
 				</div>
 
-				<div class="tag-controls">
-					<label>
-						<span>Type</span>
-						<select bind:value={tagFilter}>
-							{#each Object.entries(TAG_FILTER_OPTIONS) as [value, label]}
-								<option {value}>{label}</option>
-							{/each}
-						</select>
-					</label>
-
-					<label>
-						<span>Order</span>
-						<select bind:value={tagSort}>
-							{#each Object.entries(TAG_SORT_OPTIONS) as [value, label]}
-								<option {value}>{label}</option>
-							{/each}
-						</select>
-					</label>
-
-					<label>
-						<span>Limit</span>
-						<select bind:value={tagLimit}>
-							{#each Object.entries(TAG_LIMIT_OPTIONS) as [value, label]}
-								<option {value}>{label}</option>
-							{/each}
-						</select>
-					</label>
-				</div>
+				{#if selectedFavouriteTag}
+					<p class="selected-tag-message">
+						Filtering by <strong>{selectedFavouriteTag.name}</strong>
+					</p>
+				{/if}
 
 				<div class="tags">
 					{#each favouriteTags as tag}
-						{@const active = activeTags.value.some((item) => item.name === tag.name)}
+						{@const active =
+							selectedFavouriteTag?.type === tag.type &&
+							selectedFavouriteTag?.name.toLowerCase() === tag.name.toLowerCase()}
 
-						<SimpleTag
-							{tag}
-							{active}
-							topLevel
-							onclick={() => {
-								if (active) {
-									removeByName(activeTags.value, tag.name);
-								} else {
-									addOrReplace(activeTags.value, {
-										...tag,
-										modifier: '+'
-									});
-								}
-							}}
-						/>
+						<div class:tag-active={active} class="tag-item">
+							<SimpleTag
+								{tag}
+								{active}
+								topLevel
+								onclick={() => toggleFavouriteTag(tag)}
+							/>
+							<span class="tag-count">{tag.inFavourites}</span>
+						</div>
 					{/each}
 
 					{#if favouriteTags.length === 0}
-						<p class="empty-note">No tags found for these favourites.</p>
+						<p class="empty-note">No tags found in your favourites.</p>
 					{/if}
 				</div>
 			</section>
@@ -794,14 +744,18 @@
 					<div class="empty-state">
 						<h3>You've reached the end!</h3>
 						<p>You've viewed all matching favourites in this random cycle.</p>
-						<button type="button" class="action-button primary" onclick={resetRandomProgress}>
+						<button
+							type="button"
+							class="action-button primary"
+							onclick={resetRandomProgress}
+						>
 							Start the cycle again
 						</button>
 					</div>
 				{:else if displayedPosts.length === 0}
 					<div class="empty-state">
 						<h3>No matching posts</h3>
-						<p>Try changing your filters or resetting them.</p>
+						<p>Try changing your filters or clearing the selected tag.</p>
 					</div>
 				{:else}
 					<ol class="single-column">
@@ -961,23 +915,20 @@
 		gap: 0.8rem;
 	}
 
-	.control-grid label,
-	.tag-controls label {
+	.control-grid label {
 		display: flex;
 		flex-direction: column;
 		gap: 0.35rem;
 		min-width: 0;
 	}
 
-	.control-grid label > span,
-	.tag-controls label > span {
+	.control-grid label > span {
 		font-size: var(--text-size-small);
 		font-weight: 600;
 	}
 
 	.control-grid input,
-	.control-grid select,
-	.tag-controls select {
+	.control-grid select {
 		box-sizing: border-box;
 		width: 100%;
 		min-width: 0;
@@ -988,15 +939,6 @@
 		background: var(--background-2);
 		color: var(--text);
 		font: inherit;
-	}
-
-	.control-grid .wide {
-		grid-column: 1 / -1;
-	}
-
-	.control-grid small {
-		font-size: var(--text-size-small);
-		opacity: 0.65;
 	}
 
 	.result-count {
@@ -1028,10 +970,10 @@
 		cursor: pointer;
 	}
 
-	.tag-controls {
-		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 0.6rem;
+	.selected-tag-message {
+		margin: 0;
+		font-size: var(--text-size-small);
+		opacity: 0.8;
 	}
 
 	.tags {
@@ -1039,6 +981,26 @@
 		flex-wrap: wrap;
 		align-items: flex-start;
 		gap: var(--small-gap);
+	}
+
+	.tag-item {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		max-width: 100%;
+		padding: 0.2rem;
+		border: 1px solid transparent;
+		border-radius: var(--border-radius-small);
+	}
+
+	.tag-item.tag-active {
+		border-color: var(--text-highlight);
+		background: var(--background-2);
+	}
+
+	.tag-count {
+		font-size: var(--text-size-small);
+		opacity: 0.65;
 	}
 
 	.empty-note {
@@ -1103,10 +1065,6 @@
 	@media (max-width: 480px) {
 		.control-grid {
 			grid-template-columns: 1fr 1fr;
-		}
-
-		.tag-controls {
-			grid-template-columns: 1fr;
 		}
 
 		.panel {
