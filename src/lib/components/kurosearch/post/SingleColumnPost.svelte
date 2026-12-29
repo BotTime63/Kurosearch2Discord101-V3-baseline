@@ -1,3 +1,4 @@
+
 <script lang="ts">
 	import { getPostId } from '#lib/logic/id-utils';
 	import {
@@ -15,31 +16,48 @@
 	interface Props {
 		post: kurosearch.Post;
 		onfullscreen: (currentTime?: number) => void;
+		hideTagsTab?: boolean;
 	}
 
-	let { post, onfullscreen }: Props = $props();
+	let {
+		post,
+		onfullscreen,
+		hideTagsTab = false
+	}: Props = $props();
 
 	const keybinds = (event: KeyboardEvent) => {
 		if (isInputFocused()) {
 			return;
 		}
+
 		if (!(event.target instanceof HTMLElement)) {
 			return;
 		}
+
 		if (keybindFsEnter(event)) {
 			event.preventDefault();
 			event.stopPropagation();
 			onfullscreen();
 		}
+
 		if (keybindPostLinks(event)) {
-			event.target?.querySelector<HTMLElement>('button[data-tab="links"]')?.click();
+			event.target
+				?.querySelector<HTMLElement>('button[data-tab="links"]')
+				?.click();
 		}
+
 		if (keybindPostComments(event)) {
-			event.target?.querySelector<HTMLElement>('button[data-tab="comments"]')?.click();
+			event.target
+				?.querySelector<HTMLElement>('button[data-tab="comments"]')
+				?.click();
 		}
-		if (keybindPostTags(event)) {
-			event.target?.querySelector<HTMLElement>('button[data-tab="tags"]')?.click();
+
+		if (keybindPostTags(event) && !hideTagsTab) {
+			event.target
+				?.querySelector<HTMLElement>('button[data-tab="tags"]')
+				?.click();
 		}
+
 		if (keybindPostFavourite(event)) {
 			favouritePostsStore.toggleFavourite(post);
 		}
@@ -49,7 +67,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <article id={getPostId(post.id)} onkeydown={keybinds} class="mixin-primary" tabindex="-1">
 	<SingleColumnMedia {post} {onfullscreen} />
-	<PostDetailsTab {post} />
+	<PostDetailsTab {post} {hideTagsTab} />
 </article>
 
 <style>
