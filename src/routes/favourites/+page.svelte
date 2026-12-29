@@ -6,18 +6,10 @@
 	import SimpleTag from '#lib/components/kurosearch/tag-simple/SimpleTag.svelte';
 	import PageGeneric from '#lib/components/pure/page-generic/PageGeneric.svelte';
 	import { favouritePostsStore } from '#lib/store/favourite-posts.state.svelte';
+	import { triggerDiscordSend, syncFavouriteWithGitHub } from '#lib/github-favourites';
+	import { getTagSuggestions } from '#lib/logic/api-client/ApiClient';
 
-	import {
-		triggerDiscordSend,
-		syncFavouriteWithGitHub
-	} from '#lib/github-favourites';
-
-	type PostSort =
-		| 'newest'
-		| 'oldest'
-		| 'score-high'
-		| 'score-low'
-		| 'recently-favourited';
+	type PostSort = 'newest' | 'oldest' | 'score-high' | 'score-low' | 'recently-favourited';
 
 	type RandomProgress = {
 		version: 1;
@@ -33,12 +25,20 @@
 
 	const RANDOM_PROGRESS_KEY = 'kurosearch_favourites_random_progress_v1';
 
-	let selectedFavouriteTag = $state<SelectedTag | null>(null);
+	let selectedFavouriteTags = $state<SelectedTag[]>([]);
 	let expandedTagPostIds = $state<number[]>([]);
+
+	let tagSearchTerm = $state('');
+	let tagSuggestions = $state<kurosearch.Suggestion[]>([]);
+	let tagSearchLoading = $state(false);
+	let tagSearchError = $state('');
+	let searchRequest = 0;
 
 	let postSort = $state<PostSort>('newest');
 	let ratingFilter = $state('all');
-	let postLimit = $state('25');
+	let minimumScore = $state('any');
+	let maximumScore = $state('any');
+	let visiblePostCount = $state(25);
 
 	let actionBusy = $state(false);
 	let actionMessage = $state('');
@@ -55,7 +55,6 @@
 
 	let message = $derived.by(() => {
 		const count = favouritePostsStore.posts.length;
-
 		if (count === 0) return 'No favourites saved yet.';
 		if (count === 1) return '1 favourite saved.';
 		return `${count} favourites saved.`;
@@ -63,18 +62,12 @@
 
 	function getPostScore(post: kurosearch.Post): number {
 		const score = post.score;
-		return typeof score === 'number' && Number.isFinite(score)
-			? score
-			: 0;
+		return typeof score === 'number' && Number.isFinite(score) ? score : 0;
 	}
 
 	function getSavedTime(post: kurosearch.Post): number {
-		const indexedAt = (
-			post as kurosearch.Post & { indexedAt?: Date | string }
-		).indexedAt;
-
+		const indexedAt = (post as kurosearch.Post & { indexedAt?: Date | string }).indexedAt;
 		if (!indexedAt) return 0;
-
 		const timestamp = new Date(indexedAt).getTime();
 		return Number.isFinite(timestamp) ? timestamp : 0;
 	}
@@ -86,19 +79,12 @@
 		const result: kurosearch.Tag[] = [];
 
 		for (const tag of post.tags) {
-			if (
-				!tag ||
-				typeof tag.name !== 'string' ||
-				typeof tag.type !== 'string'
-			) {
-				continue;
-			}
+			if (!tag || typeof tag.name !== 'string' || typeof tag.type !== 'string') continue;
 
 			const name = tag.name.trim();
 			if (!name) continue;
 
 			const key = `${tag.type}:${name.toLowerCase()}`;
-
 			if (seen.has(key)) continue;
 
 			seen.add(key);
@@ -108,60 +94,170 @@
 		return result;
 	}
 
-	function postHasSelectedTag(post: kurosearch.Post): boolean {
-		if (!selectedFavouriteTag) return true;
+	function postHasSelectedTags(post: kurosearch.Post): boolean {
+		if (selectedFavouriteTags.length === 0) return true;
 		if (!Array.isArray(post.tags)) return false;
 
-		return post.tags.some(
-			(tag) =>
-				tag &&
-				tag.type === selectedFavouriteTag?.type &&
-				typeof tag.name === 'string' &&
-				tag.name.toLowerCase() ===
-					selectedFavouriteTag?.name.toLowerCase()
+		return selectedFavouriteTags.every((selected) =>
+			post.tags.some(
+				(tag) =>
+					tag &&
+					tag.type === selected.type &&
+					typeof tag.name === 'string' &&
+					tag.name.toLowerCase() === selected.name.toLowerCase()
+			)
 		);
 	}
 
+	function resetVisibleCount() {
+		visiblePostCount = 25;
+	}
+
+	function resetRandomForFilterChange() {
+		resetVisibleCount();
+
+		if (randomEnabled) {
+			randomSeenIds = [];
+			pendingSeenIds = [];
+			reconcileRandomProgress();
+		}
+	}
+
+	function addFavouriteTag(tag: { name: string; type: kurosearch.TagType }) {
+		const exists = selectedFavouriteTags.some(
+			(item) =>
+				item.type === tag.type &&
+				item.name.toLowerCase() === tag.name.toLowerCase()
+		);
+
+		if (exists) return;
+
+		selectedFavouriteTags = [...selectedFavouriteTags, {
+			name: tag.name,
+			type: tag.type
+		}];
+
+		tagSearchTerm = '';
+		tagSuggestions = [];
+		tagSearchError = '';
+		resetRandomForFilterChange();
+	}
+
+	function removeFavouriteTag(tag: SelectedTag) {
+		selectedFavouriteTags = selectedFavouriteTags.filter(
+			(item) =>
+				!(
+					item.type === tag.type &&
+					item.name.toLowerCase() === tag.name.toLowerCase()
+				)
+		);
+
+		resetRandomForFilterChange();
+	}
+
 	function toggleFavouriteTag(tag: kurosearch.Tag) {
-		const isAlreadySelected =
-			selectedFavouriteTag?.type === tag.type &&
-			selectedFavouriteTag.name.toLowerCase() ===
-				tag.name.toLowerCase();
+		const exists = selectedFavouriteTags.some(
+			(item) =>
+				item.type === tag.type &&
+				item.name.toLowerCase() === tag.name.toLowerCase()
+		);
 
-		selectedFavouriteTag = isAlreadySelected
-			? null
-			: { name: tag.name, type: tag.type };
-
-		if (randomEnabled) {
-			randomSeenIds = [];
-			pendingSeenIds = [];
-			reconcileRandomProgress();
+		if (exists) {
+			removeFavouriteTag({ name: tag.name, type: tag.type });
+		} else {
+			addFavouriteTag(tag);
 		}
 	}
 
-	function clearFavouriteTag() {
-		selectedFavouriteTag = null;
+	async function searchFavouriteTags() {
+		const term = tagSearchTerm.trim();
+		const request = ++searchRequest;
 
-		if (randomEnabled) {
-			randomSeenIds = [];
-			pendingSeenIds = [];
-			reconcileRandomProgress();
+		if (!term) {
+			tagSuggestions = [];
+			tagSearchLoading = false;
+			tagSearchError = '';
+			return;
+		}
+
+		tagSearchLoading = true;
+		tagSearchError = '';
+
+		try {
+			const suggestions = await getTagSuggestions(term);
+
+			if (request !== searchRequest) return;
+
+			const alreadySelected = new Set(
+				selectedFavouriteTags.map(
+					(tag) => `${tag.type}:${tag.name.toLowerCase()}`
+				)
+			);
+
+			tagSuggestions = suggestions.filter(
+				(suggestion) =>
+					suggestion.type !== 'supertag' &&
+					!alreadySelected.has(`${suggestion.type}:${suggestion.label.toLowerCase()}`)
+			);
+		} catch (error) {
+			if (request !== searchRequest) return;
+			console.error('Could not load tag suggestions:', error);
+			tagSuggestions = [];
+			tagSearchError = 'Could not load suggestions. Try again.';
+		} finally {
+			if (request === searchRequest) tagSearchLoading = false;
 		}
 	}
 
-	function togglePostTags(postId: number) {
-		expandedTagPostIds = expandedTagPostIds.includes(postId)
-			? expandedTagPostIds.filter((id) => id !== postId)
-			: [...expandedTagPostIds, postId];
+	function handleTagSearchKeydown(event: KeyboardEvent) {
+		if (event.key === 'Enter') {
+			event.preventDefault();
+
+			if (tagSuggestions.length > 0) {
+				const suggestion = tagSuggestions[0];
+				addFavouriteTag({
+					name: suggestion.label,
+					type: suggestion.type
+				});
+			}
+		} else if (event.key === 'Escape') {
+			tagSearchTerm = '';
+			tagSuggestions = [];
+		}
 	}
+
+	const maximumAvailableScore = $derived.by(() =>
+		favouritePostsStore.posts.reduce(
+			(maximum, post) => Math.max(maximum, getPostScore(post)),
+			0
+		)
+	);
+
+	const scoreThresholds = $derived.by(() => {
+		const thresholds: number[] = [];
+
+		for (let score = 100; score <= 1000; score += 100) {
+			thresholds.push(score);
+		}
+
+		let score = 1500;
+		while (score <= maximumAvailableScore + 500) {
+			thresholds.push(score);
+			score += 500;
+		}
+
+		return thresholds;
+	});
 
 	const filteredPosts = $derived.by(() => {
 		return favouritePostsStore.posts.filter((post) => {
-			if (ratingFilter !== 'all' && post.rating !== ratingFilter) {
-				return false;
-			}
+			if (ratingFilter !== 'all' && post.rating !== ratingFilter) return false;
+			if (!postHasSelectedTags(post)) return false;
 
-			if (!postHasSelectedTag(post)) return false;
+			const score = getPostScore(post);
+
+			if (minimumScore !== 'any' && score <= Number(minimumScore)) return false;
+			if (maximumScore !== 'any' && score >= Number(maximumScore)) return false;
 
 			return true;
 		});
@@ -174,19 +270,15 @@
 			case 'newest':
 				posts.sort((a, b) => b.id - a.id);
 				break;
-
 			case 'oldest':
 				posts.sort((a, b) => a.id - b.id);
 				break;
-
 			case 'score-high':
 				posts.sort((a, b) => getPostScore(b) - getPostScore(a));
 				break;
-
 			case 'score-low':
 				posts.sort((a, b) => getPostScore(a) - getPostScore(b));
 				break;
-
 			case 'recently-favourited':
 				posts.sort((a, b) => getSavedTime(b) - getSavedTime(a));
 				break;
@@ -195,27 +287,20 @@
 		return posts;
 	});
 
-	const displayedPosts = $derived.by(() => {
-		let orderedPosts: kurosearch.Post[];
+	const orderedPosts = $derived.by(() => {
+		if (!randomEnabled) return sortedPosts;
 
-		if (randomEnabled) {
-			const postsById = new Map(
-				sortedPosts.map((post) => [post.id, post])
-			);
+		const postsById = new Map(sortedPosts.map((post) => [post.id, post]));
 
-			orderedPosts = randomOrder
-				.filter((id) => postsById.has(id))
-				.filter((id) => !randomSeenIds.includes(id))
-				.map((id) => postsById.get(id))
-				.filter((post): post is kurosearch.Post => post !== undefined);
-		} else {
-			orderedPosts = sortedPosts;
-		}
-
-		if (postLimit === 'all') return orderedPosts;
-
-		return orderedPosts.slice(0, Number(postLimit));
+		return randomOrder
+			.filter((id) => postsById.has(id))
+			.filter((id) => !randomSeenIds.includes(id))
+			.map((id) => postsById.get(id))
+			.filter((post): post is kurosearch.Post => post !== undefined);
 	});
+
+	const displayedPosts = $derived(orderedPosts.slice(0, visiblePostCount));
+	const hasMorePosts = $derived(displayedPosts.length < orderedPosts.length);
 
 	const randomRemaining = $derived(
 		filteredPosts.filter((post) => !randomSeenIds.includes(post.id)).length
@@ -224,6 +309,10 @@
 	const randomSeenCount = $derived(
 		new Set([...randomSeenIds, ...pendingSeenIds]).size
 	);
+
+	function loadMorePosts() {
+		visiblePostCount += 25;
+	}
 
 	function shuffleIds(ids: number[]): number[] {
 		const shuffled = [...ids];
@@ -245,10 +334,7 @@
 				seen: randomSeenIds
 			};
 
-			localStorage.setItem(
-				RANDOM_PROGRESS_KEY,
-				JSON.stringify(progress)
-			);
+			localStorage.setItem(RANDOM_PROGRESS_KEY, JSON.stringify(progress));
 		} catch (error) {
 			console.error('Could not save random browsing progress:', error);
 		}
@@ -275,6 +361,7 @@
 
 		reconcileRandomProgress();
 		randomEnabled = !randomEnabled;
+		resetVisibleCount();
 		saveRandomProgress();
 	}
 
@@ -285,12 +372,11 @@
 			.map((post) => post.id)
 			.filter((id) => !randomSeenIds.includes(id));
 
-		const alreadySeenIds = randomOrder.filter((id) =>
-			randomSeenIds.includes(id)
-		);
+		const alreadySeenIds = randomOrder.filter((id) => randomSeenIds.includes(id));
 
 		randomOrder = [...alreadySeenIds, ...shuffleIds(remainingIds)];
 		randomEnabled = true;
+		resetVisibleCount();
 
 		saveRandomProgress();
 		actionMessage = 'Remaining favourites shuffled.';
@@ -303,17 +389,22 @@
 		pendingSeenIds = [];
 
 		reconcileRandomProgress();
+		resetVisibleCount();
 		saveRandomProgress();
 
 		actionMessage = 'Random browsing progress reset.';
 	}
 
 	function resetFilters() {
-		selectedFavouriteTag = null;
+		selectedFavouriteTags = [];
+		tagSearchTerm = '';
+		tagSuggestions = [];
 		expandedTagPostIds = [];
 		ratingFilter = 'all';
-		postLimit = '25';
+		minimumScore = 'any';
+		maximumScore = 'any';
 		postSort = 'newest';
+		resetVisibleCount();
 
 		if (randomEnabled) {
 			randomSeenIds = [];
@@ -341,9 +432,7 @@
 
 		const newSeenIds = new Set(randomSeenIds);
 
-		for (const id of pendingSeenIds) {
-			newSeenIds.add(id);
-		}
+		for (const id of pendingSeenIds) newSeenIds.add(id);
 
 		randomSeenIds = [...newSeenIds];
 		pendingSeenIds = [];
@@ -373,32 +462,21 @@
 				timer !== undefined ||
 				randomSeenIds.includes(current.id) ||
 				pendingSeenIds.includes(current.id)
-			) {
-				return;
-			}
+			) return;
 
 			timer = window.setTimeout(() => {
 				timer = undefined;
-
-				if (visible && current.enabled) {
-					markRandomPostPending(current.id);
-				}
+				if (visible && current.enabled) markRandomPostPending(current.id);
 			}, 500);
 		}
 
 		const observer = new IntersectionObserver(
 			(entries) => {
 				const entry = entries[0];
+				visible = entry.isIntersecting && entry.intersectionRatio >= 0.3;
 
-				visible =
-					entry.isIntersecting &&
-					entry.intersectionRatio >= 0.3;
-
-				if (visible) {
-					startTimer();
-				} else {
-					clearTimer();
-				}
+				if (visible) startTimer();
+				else clearTimer();
 			},
 			{ threshold: [0, 0.3] }
 		);
@@ -408,14 +486,9 @@
 		return {
 			update(next: { id: number; enabled: boolean }) {
 				current = next;
-
-				if (current.enabled) {
-					startTimer();
-				} else {
-					clearTimer();
-				}
+				if (current.enabled) startTimer();
+				else clearTimer();
 			},
-
 			destroy() {
 				clearTimer();
 				observer.disconnect();
@@ -425,7 +498,6 @@
 
 	function openFullscreen(index: number, currentTime?: number) {
 		if (index < 0 || index >= displayedPosts.length) return;
-
 		fullscreenIndex = index;
 		fullscreenStartAt = currentTime;
 		fullscreenOpen = true;
@@ -459,17 +531,11 @@
 					const progress = JSON.parse(saved) as Partial<RandomProgress>;
 
 					randomEnabled = progress.enabled === true;
-
 					randomOrder = Array.isArray(progress.order)
-						? progress.order.filter(
-								(id): id is number => Number.isInteger(id)
-							)
+						? progress.order.filter((id): id is number => Number.isInteger(id))
 						: [];
-
 					randomSeenIds = Array.isArray(progress.seen)
-						? progress.seen.filter(
-								(id): id is number => Number.isInteger(id)
-							)
+						? progress.seen.filter((id): id is number => Number.isInteger(id))
 						: [];
 				}
 			} catch (error) {
@@ -484,10 +550,8 @@
 
 		return () => {
 			cancelled = true;
-
 			window.removeEventListener('pagehide', commitPendingSeen);
 			window.removeEventListener('beforeunload', commitPendingSeen);
-
 			commitPendingSeen();
 		};
 	});
@@ -500,7 +564,6 @@
 
 		try {
 			const success = await triggerDiscordSend();
-
 			actionMessage = success
 				? 'Discord workflow started. Check GitHub Actions for progress.'
 				: 'Discord workflow could not be started.';
@@ -521,26 +584,19 @@
 		}
 
 		actionBusy = true;
-
 		let successCount = 0;
 		let failedCount = 0;
 
 		try {
 			for (const post of favouritePostsStore.posts) {
 				actionMessage = `Syncing post ${post.id}...`;
-
 				const success = await syncFavouriteWithGitHub('add', post);
 
-				if (success) {
-					successCount++;
-				} else {
-					failedCount++;
-				}
+				if (success) successCount++;
+				else failedCount++;
 			}
 
-			actionMessage =
-				`Sync submitted: ${successCount} successful, ` +
-				`${failedCount} failed.`;
+			actionMessage = `Sync submitted: ${successCount} successful, ${failedCount} failed.`;
 		} catch (error) {
 			console.error(error);
 			actionMessage = 'The favourites sync encountered an error.';
@@ -567,21 +623,10 @@
 
 		{#if favouritePostsStore.posts.length > 0}
 			<section class="toolbar" aria-label="Favourite actions">
-				<button
-					type="button"
-					class="action-button primary"
-					onclick={sendToDiscord}
-					disabled={actionBusy}
-				>
+				<button type="button" class="action-button primary" onclick={sendToDiscord} disabled={actionBusy}>
 					Send to Discord
 				</button>
-
-				<button
-					type="button"
-					class="action-button"
-					onclick={syncAllFavourites}
-					disabled={actionBusy}
-				>
+				<button type="button" class="action-button" onclick={syncAllFavourites} disabled={actionBusy}>
 					Sync to GitHub
 				</button>
 			</section>
@@ -594,17 +639,93 @@
 				<div class="section-heading">
 					<div>
 						<h3>Browse favourites</h3>
-						<p>Sort and narrow down your collection.</p>
+						<p>Search tags, combine filters and sort your collection.</p>
 					</div>
-					<button type="button" class="text-button" onclick={resetFilters}>
-						Reset
-					</button>
+					<button type="button" class="text-button" onclick={resetFilters}>Reset</button>
 				</div>
+
+				<div class="tag-search">
+					<label for="favourite-tag-search">Find tags</label>
+					<input
+						id="favourite-tag-search"
+						type="search"
+						placeholder="Search tags, e.g. Naruto"
+						autocomplete="off"
+						bind:value={tagSearchTerm}
+						oninput={searchFavouriteTags}
+						onkeydown={handleTagSearchKeydown}
+					/>
+
+					{#if tagSearchLoading}
+						<p class="search-hint">Searching tags...</p>
+					{:else if tagSearchError}
+						<p class="search-error">{tagSearchError}</p>
+					{:else if tagSearchTerm.trim() && tagSuggestions.length === 0}
+						<p class="search-hint">No matching tag suggestions.</p>
+					{/if}
+
+					{#if tagSuggestions.length > 0}
+						<ul class="suggestion-list">
+							{#each tagSuggestions as suggestion, index (`${suggestion.type}:${suggestion.label}:${index}`)}
+								<li>
+									<button
+										type="button"
+										class="suggestion-button"
+										onclick={() => addFavouriteTag({
+											name: suggestion.label,
+											type: suggestion.type
+										})}
+									>
+										<span class="suggestion-icon">#</span>
+										<span class="suggestion-name">{suggestion.label}</span>
+										<span class="suggestion-count">{suggestion.count}</span>
+									</button>
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				</div>
+
+				{#if selectedFavouriteTags.length > 0}
+					<div class="selected-tags">
+						<div class="selected-tags-heading">
+							<span>Selected tags</span>
+							<button
+								type="button"
+								class="text-button"
+								onclick={() => {
+									selectedFavouriteTags = [];
+									resetRandomForFilterChange();
+								}}
+							>
+								Clear tags
+							</button>
+						</div>
+
+						<div class="tag-chips">
+							{#each selectedFavouriteTags as tag, index (`${tag.type}:${tag.name}:${index}`)}
+								<button
+									type="button"
+									class="tag-chip"
+									title={`Remove ${tag.name}`}
+									onclick={() => removeFavouriteTag(tag)}
+								>
+									{tag.name}
+									<span aria-hidden="true">×</span>
+								</button>
+							{/each}
+						</div>
+						<p class="search-hint">Posts must contain every selected tag.</p>
+					</div>
+				{/if}
 
 				<div class="control-grid">
 					<label>
 						<span>Sort posts</span>
-						<select bind:value={postSort}>
+						<select
+							bind:value={postSort}
+							onchange={resetVisibleCount}
+						>
 							<option value="newest">Newest first</option>
 							<option value="oldest">Oldest first</option>
 							<option value="score-high">Like score: highest first</option>
@@ -615,7 +736,7 @@
 
 					<label>
 						<span>Rating</span>
-						<select bind:value={ratingFilter}>
+						<select bind:value={ratingFilter} onchange={resetRandomForFilterChange}>
 							<option value="all">All ratings</option>
 							<option value="safe">Safe</option>
 							<option value="questionable">Questionable</option>
@@ -624,20 +745,29 @@
 					</label>
 
 					<label>
-						<span>Posts to display</span>
-						<select bind:value={postLimit}>
-							<option value="10">10 posts</option>
-							<option value="25">25 posts</option>
-							<option value="50">50 posts</option>
-							<option value="100">100 posts</option>
-							<option value="all">All posts</option>
+						<span>Minimum score</span>
+						<select bind:value={minimumScore} onchange={resetRandomForFilterChange}>
+							<option value="any">No minimum</option>
+							{#each scoreThresholds as score}
+								<option value={String(score)}>{score.toLocaleString()}+</option>
+							{/each}
+						</select>
+					</label>
+
+					<label>
+						<span>Maximum score</span>
+						<select bind:value={maximumScore} onchange={resetRandomForFilterChange}>
+							<option value="any">No maximum</option>
+							{#each scoreThresholds as score}
+								<option value={String(score)}>Below {score.toLocaleString()}</option>
+							{/each}
 						</select>
 					</label>
 				</div>
 
 				<p class="result-count">
-					Showing {displayedPosts.length} of {filteredPosts.length}
-					matching posts · {favouritePostsStore.posts.length} total favourites
+					Showing {displayedPosts.length} of {filteredPosts.length} matching posts
+					· {favouritePostsStore.posts.length} total favourites
 				</p>
 			</section>
 
@@ -660,21 +790,10 @@
 				</div>
 
 				<div class="random-actions">
-					<button
-						type="button"
-						class="text-button"
-						disabled={!randomReady || filteredPosts.length === 0}
-						onclick={shuffleRemaining}
-					>
+					<button type="button" class="text-button" disabled={!randomReady || filteredPosts.length === 0} onclick={shuffleRemaining}>
 						Shuffle remaining
 					</button>
-
-					<button
-						type="button"
-						class="text-button"
-						disabled={!randomReady || favouritePostsStore.posts.length === 0}
-						onclick={resetRandomProgress}
-					>
+					<button type="button" class="text-button" disabled={!randomReady || favouritePostsStore.posts.length === 0} onclick={resetRandomProgress}>
 						Reset progress
 					</button>
 				</div>
@@ -691,29 +810,11 @@
 				</p>
 			</section>
 
-			{#if selectedFavouriteTag}
-				<section class="active-filter">
-					<div>
-						<span class="active-filter-label">FILTERING BY TAG</span>
-						<strong>{selectedFavouriteTag.name}</strong>
-					</div>
-					<button type="button" class="text-button" onclick={clearFavouriteTag}>
-						Clear filter
-					</button>
-				</section>
-			{/if}
-
 			<section class="posts-section">
 				<div class="section-heading posts-heading">
 					<div>
 						<h3>Favourite posts</h3>
-						<p>
-							{#if randomEnabled}
-								Your shuffled favourites.
-							{:else}
-								Your collection, in the selected order.
-							{/if}
-						</p>
+						<p>{randomEnabled ? 'Your shuffled favourites.' : 'Your collection, in the selected order.'}</p>
 					</div>
 					<span class="post-total">{displayedPosts.length} shown</span>
 				</div>
@@ -722,28 +823,19 @@
 					<div class="empty-state">
 						<h3>You've reached the end!</h3>
 						<p>You've viewed all matching favourites in this random cycle.</p>
-						<button
-							type="button"
-							class="action-button primary"
-							onclick={resetRandomProgress}
-						>
+						<button type="button" class="action-button primary" onclick={resetRandomProgress}>
 							Start the cycle again
 						</button>
 					</div>
 				{:else if displayedPosts.length === 0}
 					<div class="empty-state">
 						<h3>No matching posts</h3>
-						<p>Try changing your filters or clearing the selected tag.</p>
+						<p>Try changing your filters or clearing some selected tags.</p>
 					</div>
 				{:else}
 					<ol class="single-column">
 						{#each displayedPosts as post, i (post.id)}
-							<li
-								use:trackRandomSeen={{
-									id: post.id,
-									enabled: randomEnabled
-								}}
-							>
+							<li use:trackRandomSeen={{ id: post.id, enabled: randomEnabled }}>
 								<SingleColumnPost
 									{post}
 									hideTagsTab
@@ -755,39 +847,36 @@
 										type="button"
 										class="post-tags-toggle"
 										aria-expanded={expandedTagPostIds.includes(post.id)}
-										onclick={() => togglePostTags(post.id)}
+										onclick={() => {
+											expandedTagPostIds = expandedTagPostIds.includes(post.id)
+												? expandedTagPostIds.filter((id) => id !== post.id)
+												: [...expandedTagPostIds, post.id];
+										}}
 									>
 										<span class="tags-toggle-left">
-											<span class="tags-arrow">
-												{expandedTagPostIds.includes(post.id) ? '⌃' : '⌄'}
-											</span>
+											<span class="tags-arrow">{expandedTagPostIds.includes(post.id) ? '⌃' : '⌄'}</span>
 											<span>Tags</span>
-											<span class="tags-total">
-												{getUniquePostTags(post).length}
-											</span>
+											<span class="tags-total">{getUniquePostTags(post).length}</span>
 										</span>
-
 										<span class="tags-toggle-hint">
-											{expandedTagPostIds.includes(post.id)
-												? 'Hide tags'
-												: 'Show tags'}
+											{expandedTagPostIds.includes(post.id) ? 'Hide tags' : 'Show tags'}
 										</span>
 									</button>
 
 									{#if expandedTagPostIds.includes(post.id)}
 										<div class="post-tags-content">
 											{#each getUniquePostTags(post) as tag, tagIndex (`${tag.type}:${tag.name}:${tagIndex}`)}
-												{@const active =
-													selectedFavouriteTag?.type === tag.type &&
-													selectedFavouriteTag?.name.toLowerCase() ===
-														tag.name.toLowerCase()}
-
+												{@const active = selectedFavouriteTags.some(
+													(item) =>
+														item.type === tag.type &&
+														item.name.toLowerCase() === tag.name.toLowerCase()
+												)}
 												<button
 													type="button"
 													class="post-tag-button"
 													class:tag-active={active}
 													aria-pressed={active}
-													title={`Filter favourites by ${tag.name}`}
+													title={`${active ? 'Remove' : 'Add'} ${tag.name} ${active ? 'filter' : 'filter'}`}
 													onclick={() => toggleFavouriteTag(tag)}
 												>
 													<SimpleTag {tag} {active} topLevel />
@@ -803,6 +892,19 @@
 							</li>
 						{/each}
 					</ol>
+
+					{#if hasMorePosts}
+						<div class="load-more">
+							<p class="result-count">
+								{orderedPosts.length - displayedPosts.length} more posts available
+							</p>
+							<button type="button" class="action-button primary" onclick={loadMorePosts}>
+								Load 25 More
+							</button>
+						</div>
+					{:else}
+						<p class="end-of-list">You've reached the end of your matching favourites.</p>
+					{/if}
 				{/if}
 			</section>
 		{:else}
@@ -939,6 +1041,137 @@
 		line-height: 1.45;
 	}
 
+	.tag-search {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+	}
+
+	.tag-search > label {
+		font-size: var(--text-size-small);
+		font-weight: 600;
+	}
+
+	.tag-search input {
+		box-sizing: border-box;
+		width: 100%;
+		min-height: 46px;
+		padding: 0.7rem 0.8rem;
+		border: 1px solid var(--background-2);
+		border-radius: var(--border-radius-small);
+		background: var(--background-2);
+		color: var(--text);
+		font: inherit;
+	}
+
+	.tag-search input:focus {
+		outline: 2px solid var(--text-highlight);
+		outline-offset: 1px;
+	}
+
+	.suggestion-list {
+		display: flex;
+		flex-direction: column;
+		max-height: 240px;
+		overflow-y: auto;
+		margin: 0;
+		padding: 0;
+		border: 1px solid var(--background-2);
+		border-radius: var(--border-radius-small);
+		list-style: none;
+		background: var(--background-1);
+	}
+
+	.suggestion-button {
+		display: flex;
+		align-items: center;
+		gap: 0.65rem;
+		width: 100%;
+		min-height: 42px;
+		padding: 0.55rem 0.75rem;
+		border: 0;
+		background: transparent;
+		color: var(--text);
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.suggestion-button:hover,
+	.suggestion-button:focus-visible {
+		background: var(--background-2);
+		outline: none;
+	}
+
+	.suggestion-icon {
+		opacity: 0.6;
+	}
+
+	.suggestion-name {
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.suggestion-count {
+		font-size: var(--text-size-small);
+		opacity: 0.65;
+	}
+
+	.search-hint,
+	.search-error {
+		margin: 0;
+		font-size: var(--text-size-small);
+		opacity: 0.7;
+	}
+
+	.search-error {
+		color: var(--text-highlight);
+	}
+
+	.selected-tags {
+		display: flex;
+		flex-direction: column;
+		gap: 0.55rem;
+	}
+
+	.selected-tags-heading {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		font-size: var(--text-size-small);
+		font-weight: 600;
+	}
+
+	.tag-chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.45rem;
+	}
+
+	.tag-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: 36px;
+		padding: 0.4rem 0.65rem;
+		border: 1px solid var(--text-highlight);
+		border-radius: 999px;
+		background: var(--background-2);
+		color: var(--text);
+		font: inherit;
+		font-size: var(--text-size-small);
+		cursor: pointer;
+	}
+
+	.tag-chip span {
+		font-size: 1.1rem;
+		opacity: 0.7;
+	}
+
 	.control-grid {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -997,35 +1230,6 @@
 		font: inherit;
 		font-size: var(--text-size-small);
 		cursor: pointer;
-	}
-
-	.active-filter {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.8rem;
-		padding: 0.8rem 1rem;
-		border: 1px solid var(--text-highlight);
-		border-radius: var(--border-radius-large);
-		background: var(--background-2);
-	}
-
-	.active-filter > div {
-		display: flex;
-		flex-direction: column;
-		gap: 0.2rem;
-		min-width: 0;
-	}
-
-	.active-filter-label {
-		font-size: 0.68rem;
-		font-weight: 700;
-		letter-spacing: 0.07em;
-		opacity: 0.65;
-	}
-
-	.active-filter strong {
-		overflow-wrap: anywhere;
 	}
 
 	.posts-section {
@@ -1162,6 +1366,26 @@
 		opacity: 0.7;
 	}
 
+	.load-more {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.65rem;
+		padding: 0.5rem 0 1rem;
+	}
+
+	.load-more .action-button {
+		width: min(100%, 320px);
+	}
+
+	.end-of-list {
+		margin: 0;
+		padding: 0.75rem;
+		font-size: var(--text-size-small);
+		text-align: center;
+		opacity: 0.65;
+	}
+
 	@media (max-width: 480px) {
 		.control-grid {
 			grid-template-columns: 1fr 1fr;
@@ -1169,10 +1393,6 @@
 
 		.panel {
 			padding: 0.85rem;
-		}
-
-		.active-filter {
-			align-items: flex-start;
 		}
 	}
 </style>
