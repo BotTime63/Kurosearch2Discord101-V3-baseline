@@ -18,8 +18,6 @@ const discordUrl =
 	`https://discord.com/api/v10/channels/${channelId}/messages`;
 
 const separator = '--------------------';
-
-// Discord message flags.
 const SUPPRESS_EMBEDS = 4;
 
 function fail(message) {
@@ -42,12 +40,12 @@ function isThumbnailUrl(value) {
 
 	try {
 		const url = new URL(value);
-		const path = url.pathname.toLowerCase();
+		const urlPath = url.pathname.toLowerCase();
 
 		return (
-			path.includes('/thumbnails/') ||
-			path.includes('/thumbnail_') ||
-			path.includes('/thumbnail.')
+			urlPath.includes('/thumbnails/') ||
+			urlPath.includes('/thumbnail_') ||
+			urlPath.includes('/thumbnail.')
 		);
 	} catch {
 		return false;
@@ -99,27 +97,26 @@ function saveState(favourites) {
 	saveStatus();
 }
 
-// Select the original artwork for the Discord image embed.
-// Never use the preview or thumbnail as the main artwork.
+// Prefer the original media.
+// Use the preview URL only as a fallback.
 function getArtworkUrl(post) {
 	const original = post.files?.original || post.file_url;
 
-	if (!isValidHttpUrl(original)) {
-		return null;
+	if (isValidHttpUrl(original) && !isThumbnailUrl(original)) {
+		return original;
 	}
 
-	if (isThumbnailUrl(original)) {
-		return null;
+	const preview = post.files?.preview;
+
+	if (isValidHttpUrl(preview)) {
+		return preview;
 	}
 
-	return original;
+	return null;
 }
 
-// Build the clickable links list.
-// Preview and thumbnail URLs are deliberately excluded.
+// Build clickable links without including preview thumbnails.
 function getLinks(post) {
-	const previewUrl = post.files?.preview;
-
 	const candidates = [
 		`https://kurosearch.com/post?id=${post.id}`,
 		...(Array.isArray(post.links) ? post.links : []),
@@ -128,11 +125,11 @@ function getLinks(post) {
 		post.file_url
 	];
 
+	const previewUrl = post.files?.preview;
+
 	const links = candidates.filter((value) => {
 		if (!isValidHttpUrl(value)) return false;
-
 		if (value === previewUrl) return false;
-
 		if (isThumbnailUrl(value)) return false;
 
 		return true;
@@ -141,8 +138,9 @@ function getLinks(post) {
 	return [...new Set(links)];
 }
 
-// Create the metadata text shown above the artwork.
-function makePostMessage(post) {
+// Create metadata and append the media URL as ordinary message content.
+// Discord can then generate its own automatic media preview.
+function makePostMessage(post, artworkUrl) {
 	const metadata =
 		post.metadata && typeof post.metadata === 'object'
 			? post.metadata
@@ -172,25 +170,31 @@ function makePostMessage(post) {
 	}
 
 	if (metadata.artists?.length) {
-		lines.push(`Artists: ${metadata.artists.join(', ')}`);
+		lines.push(`**Artists:** ${metadata.artists.join(', ')}`);
 	}
 
 	if (metadata.characters?.length) {
-		lines.push(`Characters: ${metadata.characters.join(', ')}`);
+		lines.push(`**Characters:** ${metadata.characters.join(', ')}`);
 	}
 
 	if (metadata.copyrights?.length) {
-		lines.push(`Copyrights: ${metadata.copyrights.join(', ')}`);
+		lines.push(`**Copyrights:** ${metadata.copyrights.join(', ')}`);
 	}
 
 	if (metadata.tags?.length) {
 		lines.push(`Tags: ${metadata.tags.join(', ')}`);
 	}
 
+	// The plain URL allows Discord to generate its own media preview.
+	if (artworkUrl) {
+		lines.push('');
+		lines.push(artworkUrl);
+	}
+
 	return lines.join('\n');
 }
 
-// Build one separate links message.
+// Create one separate links message.
 function makeLinksMessage(links) {
 	if (links.length === 0) {
 		return '🔗\nNo additional links available.';
@@ -202,10 +206,8 @@ function makeLinksMessage(links) {
 	].join('\n');
 }
 
-// Send a Discord message with optional artwork embed and preview suppression.
 async function sendDiscordMessage({
 	content,
-	embeds = [],
 	suppressEmbeds = false
 }) {
 	if (content.length > 2000) {
@@ -218,10 +220,7 @@ async function sendDiscordMessage({
 			allowed_mentions: { parse: [] }
 		};
 
-		if (embeds.length > 0) {
-			payload.embeds = embeds;
-		}
-
+		// Only suppress previews in the links message.
 		if (suppressEmbeds) {
 			payload.flags = SUPPRESS_EMBEDS;
 		}
@@ -262,7 +261,6 @@ async function sendDiscordMessage({
 	fail('Discord rate limit retries exceeded.');
 }
 
-// Create a fingerprint that changes whenever the actual delivery changes.
 function getFingerprint(post, message, artworkUrl, links, linksMessage) {
 	const content = JSON.stringify({
 		id: post.id,
@@ -277,7 +275,6 @@ function getFingerprint(post, message, artworkUrl, links, linksMessage) {
 		.digest('hex');
 }
 
-// Prepare durable checkpoints so failed runs can resume safely.
 function prepareDelivery(post, message, artworkUrl, links, linksMessage) {
 	const fingerprint = getFingerprint(
 		post,
@@ -398,8 +395,8 @@ async function main() {
 
 			console.log(`Preparing Kurosearch post ${post.id}...`);
 
-			const message = makePostMessage(post);
 			const artworkUrl = getArtworkUrl(post);
+			const message = makePostMessage(post, artworkUrl);
 			const links = getLinks(post);
 			const linksMessage = makeLinksMessage(links);
 
@@ -411,7 +408,6 @@ async function main() {
 				linksMessage
 			);
 
-			// Save checkpoints before sending anything.
 			saveState(favourites);
 
 			// MESSAGE 1: Separator.
@@ -426,31 +422,19 @@ async function main() {
 				console.log(`Separator sent for post ${post.id}.`);
 			}
 
-			// MESSAGE 2: Metadata and original artwork together.
+			// MESSAGE 2: Metadata and automatically generated media preview.
 			if (!delivery.metadata_sent) {
-				const embeds = artworkUrl
-					? [
-							{
-								image: {
-									url: artworkUrl
-								}
-							}
-						]
-					: [];
-
 				await sendDiscordMessage({
-					content: message,
-					embeds
+					content: message
 				});
 
 				delivery.metadata_sent = true;
 				saveState(favourites);
 
 				console.log(
-					`Metadata and artwork sent for post ${post.id}.`
+					`Metadata and media URL sent for post ${post.id}.`
 				);
 
-				// Controlled test: fail after metadata is checkpointed.
 				if (simulateFailureAfterMetadata) {
 					fail(
 						'TEST: Simulated failure after metadata checkpoint.'
@@ -458,8 +442,7 @@ async function main() {
 				}
 			}
 
-			// MESSAGE 3: Numbered clickable links.
-			// Suppress embeds so URLs do not create unwanted image previews.
+			// MESSAGE 3: Numbered clickable links without previews.
 			if (!delivery.links_sent) {
 				await sendDiscordMessage({
 					content: linksMessage,
@@ -472,7 +455,7 @@ async function main() {
 				console.log(`Links sent for post ${post.id}.`);
 			}
 
-			// All three messages succeeded. Remove the favourite.
+			// All messages succeeded. Remove the favourite.
 			favourites.shift();
 
 			completedCount++;
