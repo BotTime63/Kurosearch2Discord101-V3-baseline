@@ -8,10 +8,6 @@
 	import { favouritePostsStore } from '#lib/store/favourite-posts.state.svelte';
 
 	import {
-		computeFavourteTags as computeFavouriteTags
-	} from './favourite-tags';
-
-	import {
 		triggerDiscordSend,
 		syncFavouriteWithGitHub
 	} from '#lib/github-favourites';
@@ -38,6 +34,7 @@
 	const RANDOM_PROGRESS_KEY = 'kurosearch_favourites_random_progress_v1';
 
 	let selectedFavouriteTag = $state<SelectedTag | null>(null);
+	let expandedTagPostIds = $state<number[]>([]);
 
 	let postSort = $state<PostSort>('newest');
 	let minScore = $state('');
@@ -66,19 +63,50 @@
 		return `${count} favourites saved.`;
 	});
 
-	const favouriteTags = $derived(
-		computeFavouriteTags(favouritePostsStore.posts)
-	);
-
+	// Only accept complete, safe integer values.
+	// Empty input means no score limit.
 	function numberOrNull(value: string): number | null {
-		if (value.trim() === '') return null;
+		const trimmed = value.trim();
 
-		const number = Number(value);
-		return Number.isFinite(number) ? number : null;
+		if (trimmed === '') return null;
+		if (!/^-?\d+$/.test(trimmed)) return null;
+
+		const number = Number(trimmed);
+
+		return Number.isSafeInteger(number) ? number : null;
 	}
 
+	const minimumScore = $derived(numberOrNull(minScore));
+	const maximumScore = $derived(numberOrNull(maxScore));
+
+	const scoreInputInvalid = $derived(
+		(minScore.trim() !== '' && minimumScore === null) ||
+		(maxScore.trim() !== '' && maximumScore === null)
+	);
+
+	const scoreRangeInvalid = $derived(
+		minimumScore !== null &&
+		maximumScore !== null &&
+		minimumScore > maximumScore
+	);
+
+	const scoreFilterMessage = $derived.by(() => {
+		if (scoreInputInvalid) {
+			return 'Enter a valid whole number for each score limit.';
+		}
+
+		if (scoreRangeInvalid) {
+			return 'Minimum score cannot be greater than maximum score.';
+		}
+
+		return '';
+	});
+
 	function getPostScore(post: kurosearch.Post): number {
-		return Number.isFinite(post.score) ? post.score : 0;
+		const score = post.score;
+		return typeof score === 'number' && Number.isFinite(score)
+			? score
+			: 0;
 	}
 
 	function getSavedTime(post: kurosearch.Post): number {
@@ -92,34 +120,87 @@
 		return Number.isFinite(timestamp) ? timestamp : 0;
 	}
 
+	function getUniquePostTags(post: kurosearch.Post): kurosearch.Tag[] {
+		if (!Array.isArray(post.tags)) return [];
+
+		const seen = new Set<string>();
+		const result: kurosearch.Tag[] = [];
+
+		for (const tag of post.tags) {
+			if (
+				!tag ||
+				typeof tag.name !== 'string' ||
+				typeof tag.type !== 'string'
+			) {
+				continue;
+			}
+
+			const name = tag.name.trim();
+			if (!name) continue;
+
+			const key = `${tag.type}:${name.toLowerCase()}`;
+
+			if (seen.has(key)) continue;
+
+			seen.add(key);
+			result.push(tag);
+		}
+
+		return result;
+	}
+
 	function postHasSelectedTag(post: kurosearch.Post): boolean {
 		if (!selectedFavouriteTag) return true;
+
 		if (!Array.isArray(post.tags)) return false;
 
 		return post.tags.some(
 			(tag) =>
+				tag &&
 				tag.type === selectedFavouriteTag?.type &&
-				tag.name.toLowerCase() === selectedFavouriteTag?.name.toLowerCase()
+				typeof tag.name === 'string' &&
+				tag.name.toLowerCase() ===
+					selectedFavouriteTag?.name.toLowerCase()
 		);
 	}
 
 	function toggleFavouriteTag(tag: kurosearch.Tag) {
 		const isAlreadySelected =
 			selectedFavouriteTag?.type === tag.type &&
-			selectedFavouriteTag.name.toLowerCase() === tag.name.toLowerCase();
+			selectedFavouriteTag.name.toLowerCase() ===
+				tag.name.toLowerCase();
 
 		selectedFavouriteTag = isAlreadySelected
 			? null
 			: { name: tag.name, type: tag.type };
+
+		// Start the newly filtered collection from its beginning.
+		if (randomEnabled) {
+			randomSeenIds = [];
+			pendingSeenIds = [];
+			reconcileRandomProgress();
+		}
 	}
 
 	function clearFavouriteTag() {
 		selectedFavouriteTag = null;
+
+		if (randomEnabled) {
+			randomSeenIds = [];
+			pendingSeenIds = [];
+			reconcileRandomProgress();
+		}
+	}
+
+	function togglePostTags(postId: number) {
+		expandedTagPostIds = expandedTagPostIds.includes(postId)
+			? expandedTagPostIds.filter((id) => id !== postId)
+			: [...expandedTagPostIds, postId];
 	}
 
 	const filteredPosts = $derived.by(() => {
-		const minimumScore = numberOrNull(minScore);
-		const maximumScore = numberOrNull(maxScore);
+		// Invalid ranges never get applied.
+		if (scoreInputInvalid || scoreRangeInvalid) return [];
 
 		return favouritePostsStore.posts.filter((post) => {
 			const score = getPostScore(post);
@@ -280,11 +361,18 @@
 
 	function resetFilters() {
 		selectedFavouriteTag = null;
+		expandedTagPostIds = [];
 		minScore = '';
 		maxScore = '';
 		ratingFilter = 'all';
 		postLimit = '25';
 		postSort = 'newest';
+
+		if (randomEnabled) {
+			randomSeenIds = [];
+			pendingSeenIds = [];
+			reconcileRandomProgress();
+		}
 
 		actionMessage = 'Filters reset.';
 	}
@@ -591,22 +679,24 @@
 					<label>
 						<span>Minimum score</span>
 						<input
-							type="number"
-							step="1"
+							type="text"
 							inputmode="numeric"
+							autocomplete="off"
 							bind:value={minScore}
 							placeholder="Any"
+							aria-invalid={minScore.trim() !== '' && minimumScore === null}
 						/>
 					</label>
 
 					<label>
 						<span>Maximum score</span>
 						<input
-							type="number"
-							step="1"
+							type="text"
 							inputmode="numeric"
+							autocomplete="off"
 							bind:value={maxScore}
 							placeholder="Any"
+							aria-invalid={maxScore.trim() !== '' && maximumScore === null}
 						/>
 					</label>
 
@@ -621,6 +711,10 @@
 						</select>
 					</label>
 				</div>
+
+				{#if scoreFilterMessage}
+					<p class="score-error" role="alert">{scoreFilterMessage}</p>
+				{/if}
 
 				<p class="result-count">
 					Showing {displayedPosts.length} of {filteredPosts.length}
@@ -678,52 +772,17 @@
 				</p>
 			</section>
 
-			<section class="panel">
-				<div class="section-heading">
+			{#if selectedFavouriteTag}
+				<section class="active-filter">
 					<div>
-						<h3>Tags in your favourites</h3>
-						<p>Tap a tag to show only favourites containing it.</p>
+						<span class="active-filter-label">FILTERING BY TAG</span>
+						<strong>{selectedFavouriteTag.name}</strong>
 					</div>
-
-					{#if selectedFavouriteTag}
-						<button
-							type="button"
-							class="text-button"
-							onclick={clearFavouriteTag}
-						>
-							Clear tag
-						</button>
-					{/if}
-				</div>
-
-				{#if selectedFavouriteTag}
-					<p class="selected-tag-message">
-						Filtering by <strong>{selectedFavouriteTag.name}</strong>
-					</p>
-				{/if}
-
-				<div class="tags">
-					{#each favouriteTags as tag}
-						{@const active =
-							selectedFavouriteTag?.type === tag.type &&
-							selectedFavouriteTag?.name.toLowerCase() === tag.name.toLowerCase()}
-
-						<div class:tag-active={active} class="tag-item">
-							<SimpleTag
-								{tag}
-								{active}
-								topLevel
-								onclick={() => toggleFavouriteTag(tag)}
-							/>
-							<span class="tag-count">{tag.inFavourites}</span>
-						</div>
-					{/each}
-
-					{#if favouriteTags.length === 0}
-						<p class="empty-note">No tags found in your favourites.</p>
-					{/if}
-				</div>
-			</section>
+					<button type="button" class="text-button" onclick={clearFavouriteTag}>
+						Clear filter
+					</button>
+				</section>
+			{/if}
 
 			<section class="posts-section">
 				<div class="section-heading posts-heading">
@@ -770,6 +829,57 @@
 									{post}
 									onfullscreen={(currentTime) => openFullscreen(i, currentTime)}
 								/>
+
+								<div class="post-tags">
+									<button
+										type="button"
+										class="post-tags-toggle"
+										aria-expanded={expandedTagPostIds.includes(post.id)}
+										onclick={() => togglePostTags(post.id)}
+									>
+										<span class="tags-toggle-left">
+											<span class="tags-arrow">
+												{expandedTagPostIds.includes(post.id) ? '⌃' : '⌄'}
+											</span>
+											<span>Tags</span>
+											<span class="tags-total">
+												{getUniquePostTags(post).length}
+											</span>
+										</span>
+
+										<span class="tags-toggle-hint">
+											{expandedTagPostIds.includes(post.id)
+												? 'Hide tags'
+												: 'Show tags'}
+										</span>
+									</button>
+
+									{#if expandedTagPostIds.includes(post.id)}
+										<div class="post-tags-content">
+											{#each getUniquePostTags(post) as tag, tagIndex (`${tag.type}:${tag.name}:${tagIndex}`)}
+												{@const active =
+													selectedFavouriteTag?.type === tag.type &&
+													selectedFavouriteTag?.name.toLowerCase() ===
+														tag.name.toLowerCase()}
+
+												<button
+													type="button"
+													class="post-tag-button"
+													class:tag-active={active}
+													aria-pressed={active}
+													title={`Filter favourites by ${tag.name}`}
+													onclick={() => toggleFavouriteTag(tag)}
+												>
+													<SimpleTag {tag} {active} topLevel />
+												</button>
+											{/each}
+
+											{#if getUniquePostTags(post).length === 0}
+												<p class="empty-note">No tags available for this post.</p>
+											{/if}
+										</div>
+									{/if}
+								</div>
 							</li>
 						{/each}
 					</ol>
@@ -941,6 +1051,16 @@
 		font: inherit;
 	}
 
+	.control-grid input[aria-invalid='true'] {
+		border-color: #d66;
+	}
+
+	.score-error {
+		margin: 0;
+		color: #d66;
+		font-size: var(--text-size-small);
+	}
+
 	.result-count {
 		margin: 0;
 		font-size: var(--text-size-small);
@@ -970,43 +1090,33 @@
 		cursor: pointer;
 	}
 
-	.selected-tag-message {
-		margin: 0;
-		font-size: var(--text-size-small);
-		opacity: 0.8;
-	}
-
-	.tags {
+	.active-filter {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: flex-start;
-		gap: var(--small-gap);
-	}
-
-	.tag-item {
-		display: inline-flex;
 		align-items: center;
-		gap: 0.3rem;
-		max-width: 100%;
-		padding: 0.2rem;
-		border: 1px solid transparent;
-		border-radius: var(--border-radius-small);
-	}
-
-	.tag-item.tag-active {
-		border-color: var(--text-highlight);
+		justify-content: space-between;
+		gap: 0.8rem;
+		padding: 0.8rem 1rem;
+		border: 1px solid var(--text-highlight);
+		border-radius: var(--border-radius-large);
 		background: var(--background-2);
 	}
 
-	.tag-count {
-		font-size: var(--text-size-small);
+	.active-filter > div {
+		display: flex;
+		flex-direction: column;
+		gap: 0.2rem;
+		min-width: 0;
+	}
+
+	.active-filter-label {
+		font-size: 0.68rem;
+		font-weight: 700;
+		letter-spacing: 0.07em;
 		opacity: 0.65;
 	}
 
-	.empty-note {
-		margin: 0;
-		font-size: var(--text-size-small);
-		opacity: 0.7;
+	.active-filter strong {
+		overflow-wrap: anywhere;
 	}
 
 	.posts-section {
@@ -1042,6 +1152,87 @@
 		container-type: inline-size;
 	}
 
+	.post-tags {
+		margin-top: 0.35rem;
+		border: 1px solid var(--background-2);
+		border-radius: var(--border-radius-small);
+		overflow: hidden;
+	}
+
+	.post-tags-toggle {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.7rem;
+		width: 100%;
+		min-height: 42px;
+		padding: 0.55rem 0.8rem;
+		border: 0;
+		background: var(--background-2);
+		color: var(--text);
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.tags-toggle-left {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		font-weight: 600;
+	}
+
+	.tags-arrow {
+		display: inline-grid;
+		place-items: center;
+		width: 1.2rem;
+		font-size: 1.15rem;
+	}
+
+	.tags-total,
+	.tags-toggle-hint {
+		font-size: var(--text-size-small);
+		opacity: 0.65;
+	}
+
+	.post-tags-content {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		gap: 0.4rem;
+		padding: 0.75rem;
+	}
+
+	.post-tag-button {
+		display: inline-flex;
+		align-items: center;
+		max-width: 100%;
+		padding: 0.15rem;
+		border: 1px solid transparent;
+		border-radius: var(--border-radius-small);
+		background: transparent;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+	}
+
+	.post-tag-button.tag-active {
+		border-color: var(--text-highlight);
+		background: var(--background-2);
+	}
+
+	.post-tag-button:focus-visible,
+	.post-tags-toggle:focus-visible {
+		outline: 2px solid var(--text-highlight);
+		outline-offset: 2px;
+	}
+
+	.empty-note {
+		margin: 0;
+		font-size: var(--text-size-small);
+		opacity: 0.7;
+	}
+
 	.empty-state {
 		display: flex;
 		flex-direction: column;
@@ -1069,6 +1260,10 @@
 
 		.panel {
 			padding: 0.85rem;
+		}
+
+		.active-filter {
+			align-items: flex-start;
 		}
 	}
 </style>
