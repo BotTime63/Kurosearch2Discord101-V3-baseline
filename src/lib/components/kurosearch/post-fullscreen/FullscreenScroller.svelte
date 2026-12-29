@@ -1,3 +1,4 @@
+
 <script lang="ts">
 	import IntersectionDetector from '#lib/components/pure/intersection-detector/IntersectionDetector.svelte';
 	import { keybindDetails, keybindFsNext, keybindFsPrev } from '#lib/logic/keybinds/keyboard-utils';
@@ -10,11 +11,19 @@
 		index: number;
 		onendreached: () => void;
 		startAt?: number;
+		posts?: kurosearch.Post[];
 	}
 
-	let { index = $bindable(), onendreached, startAt }: Props = $props();
+	let {
+		index = $bindable(),
+		onendreached,
+		startAt,
+		posts
+	}: Props = $props();
 
-	let post = $derived(results.value.posts[index]);
+	const currentPosts = $derived(posts ?? results.value.posts);
+
+	let post = $derived(currentPosts[index]);
 	let outer: HTMLDivElement;
 	let inner: HTMLDivElement;
 
@@ -70,9 +79,11 @@
 	$effect(() => {
 		inner.scrollTop = index * window.innerHeight;
 	});
+
 	$effect(() => {
 		outer.scrollLeft = 0;
 	});
+
 	onMount(() => {
 		if (!fullscreenHintDone.value) {
 			setTimeout(() => {
@@ -84,14 +95,41 @@
 
 <svelte:window onkeydown={keybinds} />
 
-
 <div bind:this={outer} class="root size-screen" class:hint={!fullscreenHintDone.value}>
 	<div bind:this={inner} class="inner size-screen snap-container-y">
-		<Screen offset={0} step={3} {index} onended={autoscroll} {startAt} {ondetails} {onVisible} />
-		<Screen offset={1} step={3} {index} onended={autoscroll} {startAt} {ondetails} {onVisible} />
-		<Screen offset={2} step={3} {index} onended={autoscroll} {startAt} {ondetails} {onVisible} />
+		<Screen
+			offset={0}
+			step={3}
+			{index}
+			onended={autoscroll}
+			{startAt}
+			{ondetails}
+			{onVisible}
+			posts={currentPosts}
+		/>
+		<Screen
+			offset={1}
+			step={3}
+			{index}
+			onended={autoscroll}
+			{startAt}
+			{ondetails}
+			{onVisible}
+			posts={currentPosts}
+		/>
+		<Screen
+			offset={2}
+			step={3}
+			{index}
+			onended={autoscroll}
+			{startAt}
+			{ondetails}
+			{onVisible}
+			posts={currentPosts}
+		/>
+
 		<IntersectionDetector
-			absoluteTop="{results.value.posts.length * 100}vh"
+			absoluteTop="{currentPosts.length * 100}vh"
 			rootMargin="{window.innerHeight * 3}px"
 			onintersection={onendreached}
 		/>
@@ -154,19 +192,4 @@
 			transform: translate(0px, var(--post-offset));
 		}
 	}
-
-	/* p {
-		position: sticky;
-		top: 0;
-		width: 30vw;
-	}
-
-
-	/* p {
-		position: absolute;
-		z-index: 1000;
-		background: rgba(0, 0, 0, 0.5);
-		top: 0;
-		left: 0;
-	} */
 </style>
