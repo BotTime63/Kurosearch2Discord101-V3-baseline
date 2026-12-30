@@ -1,8 +1,11 @@
+
 const STORAGE_KEY = 'kurosearch_personally_viewed_posts';
+const HIDE_VIEWED_KEY = 'kurosearch_hide_personally_viewed';
 
 export const personalViewedPosts = $state({
 	ids: [] as string[],
-	loaded: false
+	loaded: false,
+	hideViewed: false
 });
 
 function loadViewedPosts(): string[] {
@@ -41,11 +44,43 @@ export function loadPersonalViewedPosts() {
 	if (personalViewedPosts.loaded) return;
 
 	personalViewedPosts.ids = loadViewedPosts();
+
+	try {
+		personalViewedPosts.hideViewed =
+			localStorage.getItem(HIDE_VIEWED_KEY) === 'true';
+	} catch (error) {
+		console.error('Could not load Hide Viewed preference:', error);
+	}
+
 	personalViewedPosts.loaded = true;
 }
 
+export function setHidePersonallyViewed(value: boolean) {
+	loadPersonalViewedPosts();
+
+	personalViewedPosts.hideViewed = value;
+
+	try {
+		localStorage.setItem(HIDE_VIEWED_KEY, String(value));
+	} catch (error) {
+		console.error('Could not save Hide Viewed preference:', error);
+	}
+}
+
 export function isPersonallyViewed(postId: string | number): boolean {
+	loadPersonalViewedPosts();
 	return personalViewedPosts.ids.includes(String(postId));
+}
+
+export function shouldHidePersonallyViewed(
+	postId: string | number
+): boolean {
+	loadPersonalViewedPosts();
+
+	return (
+		personalViewedPosts.hideViewed &&
+		personalViewedPosts.ids.includes(String(postId))
+	);
 }
 
 export function markPostPersonallyViewed(postId: string | number) {
