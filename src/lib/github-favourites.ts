@@ -1,4 +1,3 @@
-```typescript
 import { getSourcesForPost } from '#lib/logic/svelte/sources.svelte';
 
 let githubToken: string | null = null;
@@ -113,7 +112,11 @@ export async function dispatchWorkflow(
 	if (!token) return false;
 
 	const response = await fetch(
-		`https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches`,
+		'https://api.github.com/repos/' +
+			GITHUB_REPOSITORY +
+			'/actions/workflows/' +
+			workflow +
+			'/dispatches',
 		{
 			method: 'POST',
 			headers: {
@@ -226,4 +229,3 @@ export async function syncFavouriteWithGitHub(
 
 	return success;
 }
-```
