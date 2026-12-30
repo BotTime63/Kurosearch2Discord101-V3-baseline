@@ -4,6 +4,11 @@
 	import { getPostId } from '#lib/logic/id-utils';
 	import { keybindFsEnter } from '#lib/logic/keybinds/keyboard-utils';
 	import { isImage } from '#lib/logic/media-utils';
+	import {
+		isPersonallyViewed,
+		loadPersonalViewedPosts,
+		markPostPersonallyViewed
+	} from '#lib/store/personal-viewed-posts.svelte';
 	import { calculateAspectRatio } from './ratio';
 
 	const maxRatio = 1 / 3;
@@ -28,6 +33,61 @@
 		Math.max(Math.min(Math.round(rowsPerSquare / ratio), rowsPerSquare / maxRatio), 2)
 	);
 	let previewSrc = $derived(isImage(post.sample_url) ? post.sample_url : post.preview_url);
+	let personallyViewed = $derived(isPersonallyViewed(post.id));
+
+	function observePersonalView(element: HTMLElement, postId: string | number) {
+		loadPersonalViewedPosts();
+
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let alreadyMarked = false;
+
+		const clearViewTimer = () => {
+			if (timer !== undefined) {
+				clearTimeout(timer);
+				timer = undefined;
+			}
+		};
+
+		if (typeof IntersectionObserver === 'undefined') {
+			return {
+				destroy() {
+					clearViewTimer();
+				}
+			};
+		}
+
+		const observer = new IntersectionObserver(
+			(entries) => {
+				for (const entry of entries) {
+					if (alreadyMarked) continue;
+
+					if (entry.isIntersecting && entry.intersectionRatio >= 0.4) {
+						if (timer === undefined) {
+							timer = setTimeout(() => {
+								alreadyMarked = true;
+								markPostPersonallyViewed(postId);
+								observer.disconnect();
+							}, 500);
+						}
+					} else {
+						clearViewTimer();
+					}
+				}
+			},
+			{
+				threshold: [0, 0.4, 1]
+			}
+		);
+
+		observer.observe(element);
+
+		return {
+			destroy() {
+				clearViewTimer();
+				observer.disconnect();
+			}
+		};
+	}
 
 	const onkeydown = (event: KeyboardEvent) => {
 		if (keybindFsEnter(event)) {
@@ -44,6 +104,7 @@
 	id={getPostId(post.id)}
 	class="post"
 	style="grid-row: span {rows};"
+	use:observePersonalView={post.id}
 	{onclick}
 	{onkeydown}
 	class:open
@@ -52,10 +113,28 @@
 >
 	<img src={previewSrc} alt="post" class="post-media" tabindex="-1" loading="lazy" />
 
-	{#if seen}
-		<span class="tracking-marker" title="Seen by Discord sender" aria-label="Seen by Discord sender">
-			👁️
-		</span>
+	{#if seen || personallyViewed}
+		<div class="tracking-markers">
+			{#if seen}
+				<span
+					class="tracking-marker discord-marker"
+					title="Seen by Discord sender"
+					aria-label="Seen by Discord sender"
+				>
+					👁️
+				</span>
+			{/if}
+
+			{#if personallyViewed}
+				<span
+					class="tracking-marker personal-marker"
+					title="Personally viewed"
+					aria-label="Personally viewed"
+				>
+					👀
+				</span>
+			{/if}
+		</div>
 	{/if}
 
 	{#if post.type !== 'image'}
@@ -92,18 +171,30 @@
 		display: none !important;
 	}
 
-	.tracking-marker {
+	.tracking-markers {
 		position: absolute;
 		top: 6px;
 		right: 6px;
 		z-index: 2;
+		display: flex;
+		gap: 5px;
+		pointer-events: none;
+	}
+
+	.tracking-marker {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
 		padding: 4px 7px;
 		border-radius: var(--border-radius-small);
 		background: rgb(0 0 0 / 75%);
 		color: white;
 		font-size: 13px;
 		line-height: 1.2;
-		pointer-events: none;
+	}
+
+	.personal-marker {
+		background: rgb(30 90 150 / 90%);
 	}
 
 	.score {
