@@ -1,4 +1,4 @@
-
+```typescript
 import { getSourcesForPost } from '#lib/logic/svelte/sources.svelte';
 
 let githubToken: string | null = null;
@@ -154,6 +154,11 @@ export async function triggerDiscordSend(): Promise<boolean> {
 	return dispatchWorkflow('send-favourites-to-discord.yml');
 }
 
+// Request the GitHub Actions workflow that clears both tracking lists.
+export async function clearTrackingWithGitHub(): Promise<boolean> {
+	return dispatchWorkflow('clear-tracking.yml');
+}
+
 export async function syncFavouriteWithGitHub(
 	operation: FavouriteOperation,
 	post: FavouritePost
@@ -221,3 +226,4 @@ export async function syncFavouriteWithGitHub(
 
 	return success;
 }
+```
