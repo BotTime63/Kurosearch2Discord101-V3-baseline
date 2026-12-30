@@ -1,4 +1,3 @@
-```javascript
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -14,7 +13,7 @@ function clearTrackingFile(file) {
 		'utf8'
 	);
 
-	console.log(`Cleared ${path.basename(file)}.`);
+	console.log('Cleared ' + path.basename(file) + '.');
 }
 
 if (!fs.existsSync(dataDirectory)) {
@@ -25,4 +24,3 @@ clearTrackingFile(seenFile);
 clearTrackingFile(sentFile);
 
 console.log('Seen and Sent tracking has been cleared.');
-```
