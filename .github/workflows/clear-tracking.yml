@@ -1,0 +1,46 @@
+```yaml
+name: Clear Seen and Sent Tracking
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: favourites-data-main
+  cancel-in-progress: false
+
+jobs:
+  clear-tracking:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Clear tracking files
+        run: node scripts/clear-tracking.js
+
+      - name: Commit tracking changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add data/seen.json data/sent.json
+
+          if git diff --cached --quiet; then
+            echo "Tracking files are already empty."
+            exit 0
+          fi
+
+          git commit -m "Clear Seen and Sent tracking"
+          git push origin HEAD:main
+```
