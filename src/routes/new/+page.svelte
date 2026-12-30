@@ -1,4 +1,4 @@
-```svelte
+
 <script lang="ts">
 	import LayoutMobile from '#lib/components/kurosearch/layout-mobile/LayoutMobile.svelte';
 	import { keybindsVideo, keybindSearch } from '#lib/logic/keybinds/keyboard-utils';
@@ -187,8 +187,6 @@
 				? 'Tracking reset requested. GitHub Actions will clear the lists shortly.'
 				: 'Could not request the tracking reset. Check your GitHub token and permissions.';
 
-			// GitHub Actions runs asynchronously. Refresh after it has had
-			// a little time to commit the cleared files.
 			if (success) {
 				window.setTimeout(() => {
 					void refreshPostTracking();
@@ -200,6 +198,18 @@
 		} finally {
 			actionBusy = false;
 		}
+	};
+
+	const updateTracking = async () => {
+		const success = await refreshPostTracking();
+
+		actionMessage = success
+			? 'Seen and Sent tracking updated from GitHub.'
+			: 'Could not update tracking. Check your connection and try again.';
+	};
+
+	const reloadPage = () => {
+		window.location.reload();
 	};
 
 	const onkeydown = (event: KeyboardEvent) => {
@@ -416,17 +426,6 @@
 		<div class="tracking-panel">
 			<div class="tracking-heading">
 				<strong>Post tracking</strong>
-
-				<button
-					class="refresh-status"
-					type="button"
-					title="Refresh Seen and Sent tracking"
-					aria-label="Refresh Seen and Sent tracking"
-					disabled={postTracking.loading}
-					onclick={() => refreshPostTracking()}
-				>
-					<span class="codicon codicon-refresh" aria-hidden="true"></span>
-				</button>
 			</div>
 
 			{#if postTracking.loaded}
@@ -460,6 +459,27 @@
 					/>
 					<span>Hide Sent</span>
 				</label>
+
+				<button
+					class="tracking-action-button"
+					type="button"
+					title="Update Seen and Sent data from GitHub"
+					disabled={postTracking.loading}
+					onclick={updateTracking}
+				>
+					<span class="codicon codicon-refresh" aria-hidden="true"></span>
+					Update tracking
+				</button>
+
+				<button
+					class="tracking-action-button"
+					type="button"
+					title="Reload the entire page"
+					onclick={reloadPage}
+				>
+					<span class="codicon codicon-sync" aria-hidden="true"></span>
+					Reload page
+				</button>
 			</div>
 
 			<button
@@ -579,7 +599,8 @@
 
 	.quick-action:focus-visible,
 	.utility-button:focus-visible,
-	.refresh-status:focus-visible {
+	.refresh-status:focus-visible,
+	.tracking-action-button:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
 	}
@@ -609,7 +630,8 @@
 	}
 
 	.utility-button:hover,
-	.refresh-status:hover {
+	.refresh-status:hover,
+	.tracking-action-button:hover {
 		background: var(--background-2);
 	}
 
@@ -789,7 +811,8 @@
 	.tracking-toggles {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 10px 20px;
+		align-items: center;
+		gap: 10px 14px;
 		padding: 10px 0;
 		border-top: 1px solid var(--background-2);
 		border-bottom: 1px solid var(--background-2);
@@ -799,7 +822,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 7px;
-		min-height: 32px;
+		min-height: 36px;
 		cursor: pointer;
 	}
 
@@ -808,6 +831,26 @@
 		height: 17px;
 		margin: 0;
 		accent-color: var(--accent);
+	}
+
+	.tracking-action-button {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		min-height: 36px;
+		padding: 7px 10px;
+		border: 1px solid var(--background-2);
+		border-radius: var(--border-radius-small);
+		background: var(--background-1);
+		color: var(--text);
+		font-size: var(--text-size-small);
+		cursor: pointer;
+	}
+
+	.tracking-action-button:disabled {
+		opacity: 0.45;
+		cursor: wait;
 	}
 
 	.clear-tracking-button {
@@ -888,4 +931,3 @@
 		}
 	}
 </style>
-```
