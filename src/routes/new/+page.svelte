@@ -40,6 +40,12 @@
 		setHideSent
 	} from '#lib/store/post-tracking.svelte';
 
+	import {
+		personalViewedPosts,
+		loadPersonalViewedPosts,
+		setHidePersonallyViewed
+	} from '#lib/store/personal-viewed-posts.svelte';
+
 	type DiscordStatus = {
 		status: 'idle' | 'running' | 'success' | 'failure';
 		queue_count: number;
@@ -208,7 +214,9 @@
 			: 'Could not update tracking. Check your connection and try again.';
 	};
 
+	// Reloading automatically enables the personal-viewed filter first.
 	const reloadPage = () => {
+		setHidePersonallyViewed(true);
 		window.location.reload();
 	};
 
@@ -223,6 +231,7 @@
 	onMount(() => {
 		void requestGitHubToken();
 
+		loadPersonalViewedPosts();
 		loadTrackingPreferences();
 		void refreshPostTracking();
 
@@ -460,6 +469,16 @@
 					<span>Hide Sent</span>
 				</label>
 
+				<label class="tracking-toggle">
+					<input
+						type="checkbox"
+						checked={personalViewedPosts.hideViewed}
+						onchange={(event) =>
+							setHidePersonallyViewed(event.currentTarget.checked)}
+					/>
+					<span>👀 Hide Personally Viewed</span>
+				</label>
+
 				<button
 					class="tracking-action-button"
 					type="button"
@@ -474,7 +493,7 @@
 				<button
 					class="tracking-action-button"
 					type="button"
-					title="Reload the entire page"
+					title="Reload the entire page and hide personally viewed posts"
 					onclick={reloadPage}
 				>
 					<span class="codicon codicon-sync" aria-hidden="true"></span>
@@ -493,7 +512,7 @@
 			</button>
 
 			<p class="tracking-note">
-				Seen means Discord processing has started. Sent means all Discord messages were delivered.
+				Seen means Discord processing has started. Sent means all Discord messages were delivered. Personally viewed posts are saved only on this device.
 			</p>
 		</div>
 
