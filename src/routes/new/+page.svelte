@@ -28,23 +28,8 @@
 	import {
 		triggerDiscordSend,
 		syncFavouriteWithGitHub,
-		requestGitHubToken,
-		clearTrackingWithGitHub
+		requestGitHubToken
 	} from '#lib/github-favourites';
-
-	import {
-		postTracking,
-		loadTrackingPreferences,
-		refreshPostTracking,
-		setHideSeen,
-		setHideSent
-	} from '#lib/store/post-tracking.svelte';
-
-	import {
-		personalViewedPosts,
-		loadPersonalViewedPosts,
-		setHidePersonallyViewed
-	} from '#lib/store/personal-viewed-posts.svelte';
 
 	type DiscordStatus = {
 		status: 'idle' | 'running' | 'success' | 'failure';
@@ -174,52 +159,6 @@
 		}
 	};
 
-	const clearTracking = async () => {
-		if (actionBusy) return;
-
-		const confirmed = window.confirm(
-			'Clear all Seen and Sent tracking? This cannot be undone.'
-		);
-
-		if (!confirmed) return;
-
-		actionBusy = true;
-		actionMessage = 'Requesting tracking reset...';
-
-		try {
-			const success = await clearTrackingWithGitHub();
-
-			actionMessage = success
-				? 'Tracking reset requested. GitHub Actions will clear the lists shortly.'
-				: 'Could not request the tracking reset. Check your GitHub token and permissions.';
-
-			if (success) {
-				window.setTimeout(() => {
-					void refreshPostTracking();
-				}, 5000);
-			}
-		} catch (error) {
-			console.error('Could not clear tracking:', error);
-			actionMessage = 'Could not clear tracking. Check the console for details.';
-		} finally {
-			actionBusy = false;
-		}
-	};
-
-	const updateTracking = async () => {
-		const success = await refreshPostTracking();
-
-		actionMessage = success
-			? 'Seen and Sent tracking updated from GitHub.'
-			: 'Could not update tracking. Check your connection and try again.';
-	};
-
-	// Reloading automatically enables the personal-viewed filter first.
-	const reloadPage = () => {
-		setHidePersonallyViewed(true);
-		window.location.reload();
-	};
-
 	const onkeydown = (event: KeyboardEvent) => {
 		if (keybindSearch(event)) {
 			getFirstPage();
@@ -231,10 +170,6 @@
 	onMount(() => {
 		void requestGitHubToken();
 
-		loadPersonalViewedPosts();
-		loadTrackingPreferences();
-		void refreshPostTracking();
-
 		if (results.value.postCount === 0) {
 			getFirstPage();
 		}
@@ -243,7 +178,6 @@
 
 		const interval = window.setInterval(() => {
 			void refreshDiscordStatus();
-			void refreshPostTracking();
 		}, 15_000);
 
 		return () => window.clearInterval(interval);
@@ -432,90 +366,6 @@
 			{/if}
 		</div>
 
-		<div class="tracking-panel">
-			<div class="tracking-heading">
-				<strong>Post tracking</strong>
-			</div>
-
-			{#if postTracking.loaded}
-				<div class="tracking-counts">
-					<span>👁️ Seen: <strong>{postTracking.seenIds.length}</strong></span>
-					<span>📨 Sent: <strong>{postTracking.sentIds.length}</strong></span>
-				</div>
-			{:else if postTracking.loading}
-				<p class="tracking-message">Loading tracking data...</p>
-			{:else}
-				<p class="tracking-message">
-					{postTracking.error || 'Tracking data has not loaded.'}
-				</p>
-			{/if}
-
-			<div class="tracking-toggles">
-				<label class="tracking-toggle">
-					<input
-						type="checkbox"
-						checked={postTracking.hideSeen}
-						onchange={(event) => setHideSeen(event.currentTarget.checked)}
-					/>
-					<span>Hide Seen</span>
-				</label>
-
-				<label class="tracking-toggle">
-					<input
-						type="checkbox"
-						checked={postTracking.hideSent}
-						onchange={(event) => setHideSent(event.currentTarget.checked)}
-					/>
-					<span>Hide Sent</span>
-				</label>
-
-				<label class="tracking-toggle">
-					<input
-						type="checkbox"
-						checked={personalViewedPosts.hideViewed}
-						onchange={(event) =>
-							setHidePersonallyViewed(event.currentTarget.checked)}
-					/>
-					<span>👀 Hide Personally Viewed</span>
-				</label>
-
-				<button
-					class="tracking-action-button"
-					type="button"
-					title="Update Seen and Sent data from GitHub"
-					disabled={postTracking.loading}
-					onclick={updateTracking}
-				>
-					<span class="codicon codicon-refresh" aria-hidden="true"></span>
-					Update tracking
-				</button>
-
-				<button
-					class="tracking-action-button"
-					type="button"
-					title="Reload the entire page and hide personally viewed posts"
-					onclick={reloadPage}
-				>
-					<span class="codicon codicon-sync" aria-hidden="true"></span>
-					Reload page
-				</button>
-			</div>
-
-			<button
-				class="clear-tracking-button"
-				type="button"
-				disabled={actionBusy || !postTracking.loaded}
-				onclick={clearTracking}
-			>
-				<span class="codicon codicon-trash" aria-hidden="true"></span>
-				Clear tracking
-			</button>
-
-			<p class="tracking-note">
-				Seen means Discord processing has started. Sent means all Discord messages were delivered. Personally viewed posts are saved only on this device.
-			</p>
-		</div>
-
 		<ActiveTagList {oncreateSupertag} />
 		<CreateSupertagDialog bind:open={showCreateSupertagDialog} />
 	</search>
@@ -618,8 +468,7 @@
 
 	.quick-action:focus-visible,
 	.utility-button:focus-visible,
-	.refresh-status:focus-visible,
-	.tracking-action-button:focus-visible {
+	.refresh-status:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
 	}
@@ -649,8 +498,7 @@
 	}
 
 	.utility-button:hover,
-	.refresh-status:hover,
-	.tracking-action-button:hover {
+	.refresh-status:hover {
 		background: var(--background-2);
 	}
 
@@ -723,8 +571,7 @@
 		overflow-wrap: anywhere;
 	}
 
-	.discord-status,
-	.tracking-panel {
+	.discord-status {
 		width: 100%;
 		max-width: 560px;
 		min-width: 0;
@@ -737,8 +584,7 @@
 		line-height: 1.5;
 	}
 
-	.discord-status-heading,
-	.tracking-heading {
+	.discord-status-heading {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
@@ -746,8 +592,7 @@
 		margin-bottom: 8px;
 	}
 
-	.discord-status-heading strong,
-	.tracking-heading strong {
+	.discord-status-heading strong {
 		font-size: var(--text-size-large);
 	}
 
@@ -768,11 +613,6 @@
 		background: var(--background-1);
 		color: var(--text);
 		cursor: pointer;
-	}
-
-	.refresh-status:disabled {
-		opacity: 0.45;
-		cursor: wait;
 	}
 
 	.discord-status p {
@@ -811,98 +651,6 @@
 		opacity: 0.8;
 	}
 
-	.tracking-counts {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 18px;
-		margin: 8px 0 12px;
-	}
-
-	.tracking-counts strong {
-		font-variant-numeric: tabular-nums;
-	}
-
-	.tracking-message {
-		margin: 8px 0;
-		opacity: 0.75;
-	}
-
-	.tracking-toggles {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 10px 14px;
-		padding: 10px 0;
-		border-top: 1px solid var(--background-2);
-		border-bottom: 1px solid var(--background-2);
-	}
-
-	.tracking-toggle {
-		display: inline-flex;
-		align-items: center;
-		gap: 7px;
-		min-height: 36px;
-		cursor: pointer;
-	}
-
-	.tracking-toggle input {
-		width: 17px;
-		height: 17px;
-		margin: 0;
-		accent-color: var(--accent);
-	}
-
-	.tracking-action-button {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		gap: 6px;
-		min-height: 36px;
-		padding: 7px 10px;
-		border: 1px solid var(--background-2);
-		border-radius: var(--border-radius-small);
-		background: var(--background-1);
-		color: var(--text);
-		font-size: var(--text-size-small);
-		cursor: pointer;
-	}
-
-	.tracking-action-button:disabled {
-		opacity: 0.45;
-		cursor: wait;
-	}
-
-	.clear-tracking-button {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		gap: 7px;
-		min-height: 36px;
-		margin-top: 12px;
-		padding: 7px 11px;
-		border: 1px solid var(--background-2);
-		border-radius: var(--border-radius-small);
-		background: var(--background-1);
-		color: var(--text);
-		font-size: var(--text-size-small);
-		cursor: pointer;
-	}
-
-	.clear-tracking-button:hover {
-		background: var(--background-2);
-	}
-
-	.clear-tracking-button:disabled {
-		opacity: 0.45;
-		cursor: not-allowed;
-	}
-
-	.tracking-note {
-		margin: 9px 0 0;
-		font-size: 0.9em;
-		opacity: 0.7;
-	}
-
 	search :global(input) {
 		font-size: 16px;
 	}
@@ -930,8 +678,7 @@
 			padding-inline: 9px;
 		}
 
-		.discord-status,
-		.tracking-panel {
+		.discord-status {
 			padding: 11px;
 		}
 
