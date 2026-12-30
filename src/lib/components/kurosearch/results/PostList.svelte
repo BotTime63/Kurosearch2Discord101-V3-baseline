@@ -1,3 +1,4 @@
+
 <script lang="ts">
 	import { getPostId } from '#lib/logic/id-utils';
 	import { pauseVideo, targetVideo } from '#lib/store/active-video.svelte';
@@ -8,6 +9,10 @@
 	import { clamp } from '#lib/logic/math';
 	import { resultColumns, results } from '#lib/store';
 	import { pushState } from '$app/navigation';
+	import {
+		isPostSeen,
+		shouldHidePost
+	} from '#lib/store/post-tracking.svelte';
 
 	interface Props {
 		onsortfilterupdate?: () => void;
@@ -19,6 +24,14 @@
 	let focusIndex = $state<number | undefined>(undefined);
 	let fullscreenIndex = $state<undefined | number>(undefined);
 	let fullscreenCurrentTime = $state<undefined | number>(undefined);
+
+	// Keep the original post indexes. Filtering must never change the
+	// indexes used by fullscreen or the underlying search results.
+	const getVisiblePostIndices = () =>
+		results.value.posts
+			.map((post, index) => ({ post, index }))
+			.filter(({ post }) => !shouldHidePost(post.id))
+			.map(({ index }) => index);
 
 	const exitFullscreen = async (index: number) => {
 		fullscreenIndex = undefined;
@@ -44,37 +57,89 @@
 
 	const findCurrentPostIndex = () => {
 		let element = document.activeElement;
-		while (element && !element.classList.contains('post')) {
+
+		while (
+			element &&
+			(!(element instanceof HTMLElement) || !element.id.startsWith('post_'))
+		) {
 			element = element.parentElement;
 		}
-		if (element) {
-			const id = element.id;
-			return results.value.posts.findIndex((post) => getPostId(post.id) === id);
+
+		if (element instanceof HTMLElement) {
+			return results.value.posts.findIndex(
+				(post) => getPostId(post.id) === element.id
+			);
 		}
+
 		return undefined;
 	};
 
 	const nextFocus = () => {
+		const visibleIndices = getVisiblePostIndices();
+
+		if (visibleIndices.length === 0) return undefined;
+
 		if (focusIndex === undefined) {
 			focusIndex = findCurrentPostIndex();
 		}
-		return focusIndex == undefined ? 0 : clamp(focusIndex + 1, 0, results.value.posts.length - 1);
+
+		const currentPosition = visibleIndices.indexOf(focusIndex ?? -1);
+
+		if (currentPosition === -1) return visibleIndices[0];
+
+		return visibleIndices[
+			clamp(currentPosition + 1, 0, visibleIndices.length - 1)
+		];
 	};
+
 	const prevFocus = () => {
+		const visibleIndices = getVisiblePostIndices();
+
+		if (visibleIndices.length === 0) return undefined;
+
 		if (focusIndex === undefined) {
 			focusIndex = findCurrentPostIndex();
 		}
-		return focusIndex == undefined ? 0 : clamp(focusIndex - 1, 0, results.value.posts.length - 1);
+
+		const currentPosition = visibleIndices.indexOf(focusIndex ?? -1);
+
+		if (currentPosition === -1) {
+			return visibleIndices[visibleIndices.length - 1];
+		}
+
+		return visibleIndices[
+			clamp(currentPosition - 1, 0, visibleIndices.length - 1)
+		];
 	};
 
 	const focusPost = async (index: number) => {
-		const postList = document.getElementsByTagName('article');
-		const postElement = postList[index] as HTMLElement;
+		const visibleIndices = getVisiblePostIndices();
+
+		if (visibleIndices.length === 0) return;
+
+		// If the currently focused post became hidden, move to the
+		// nearest visible post instead.
+		let targetIndex = index;
+
+		if (!visibleIndices.includes(targetIndex)) {
+			targetIndex =
+				visibleIndices.find((visibleIndex) => visibleIndex >= index) ??
+				visibleIndices[visibleIndices.length - 1];
+		}
+
+		const post = results.value.posts[targetIndex];
+		if (!post) return;
+
+		const postElement = document.getElementById(getPostId(post.id));
+		if (!(postElement instanceof HTMLElement)) return;
+
+		focusIndex = targetIndex;
 		postElement.scrollIntoView();
 		postElement.focus({ focusVisible: true });
 
-		setTimeout(() => {
-			let video = postElement.querySelector('video');
+		window.setTimeout(() => {
+			const video = postElement.querySelector('video');
+
 			if (video) {
 				targetVideo(video);
 			}
@@ -85,12 +150,19 @@
 <svelte:window
 	onkeydown={(event) => {
 		if (keybindResultsNext(event)) {
-			focusIndex = nextFocus();
-			focusPost(focusIndex);
+			const index = nextFocus();
+
+			if (index !== undefined) {
+				focusPost(index);
+			}
 		}
+
 		if (keybindResultsPrev(event)) {
-			focusIndex = prevFocus();
-			focusPost(focusIndex);
+			const index = prevFocus();
+
+			if (index !== undefined) {
+				focusPost(index);
+			}
 		}
 	}}
 />
@@ -99,14 +171,24 @@
 	<ul class="single-column">
 		{#each results.value.posts as post, index (post.id)}
 			<li>
-				<SingleColumnPost {post} onfullscreen={(currentTime) => onfullscreen(index, currentTime)} />
+				<SingleColumnPost
+					{post}
+					hidden={shouldHidePost(post.id)}
+					seen={isPostSeen(post.id)}
+					onfullscreen={(currentTime) => onfullscreen(index, currentTime)}
+				/>
 			</li>
 		{/each}
 	</ul>
 {:else}
-	<ul class="multi-column" style="--nr-columns: {resultColumns.value}; ">
+	<ul class="multi-column" style="--nr-columns: {resultColumns.value};">
 		{#each results.value.posts as post, index (post.id)}
-			<MosaicPost {post} onclick={() => onfullscreen(index)} />
+			<MosaicPost
+				{post}
+				hidden={shouldHidePost(post.id)}
+				seen={isPostSeen(post.id)}
+				onclick={() => onfullscreen(index)}
+			/>
 		{/each}
 	</ul>
 {/if}
