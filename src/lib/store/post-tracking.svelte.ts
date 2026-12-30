@@ -1,9 +1,8 @@
-```typescript
 const REPOSITORY =
 	'https://raw.githubusercontent.com/BotTime63/Kurosearch2Discord101-V3-baseline/main/data';
 
-const SEEN_URL = `${REPOSITORY}/seen.json`;
-const SENT_URL = `${REPOSITORY}/sent.json`;
+const SEEN_URL = REPOSITORY + '/seen.json';
+const SENT_URL = REPOSITORY + '/sent.json';
 
 const HIDE_SEEN_KEY = 'kurosearch_hide_seen_posts';
 const HIDE_SENT_KEY = 'kurosearch_hide_sent_posts';
@@ -118,4 +117,3 @@ export function shouldHidePost(postId: string | number): boolean {
 		(postTracking.hideSent && postTracking.sentIds.includes(id))
 	);
 }
-```
