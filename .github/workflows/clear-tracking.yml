@@ -1,7 +1,6 @@
-```yaml
 name: Clear Seen and Sent Tracking
 
-on:
+'on':
   workflow_dispatch:
 
 permissions:
@@ -43,4 +42,3 @@ jobs:
 
           git commit -m "Clear Seen and Sent tracking"
           git push origin HEAD:main
-```
