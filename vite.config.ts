@@ -49,6 +49,7 @@ export default defineConfig(({ mode }) => {
 							'https://*.googleapis.com',
 							'https://*.google-analytics.com',
 							'https://api.github.com',
+							'https://raw.githubusercontent.com',
 							'https://rule34-api.netlify.app',
 							'https://rule-34-api-vercel.vercel.app',
 							'rule-34-api.shirozenzen.workers.dev',
