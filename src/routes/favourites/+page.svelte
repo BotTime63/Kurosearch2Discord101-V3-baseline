@@ -10,6 +10,7 @@
 	import { getTagSuggestions } from '#lib/logic/api-client/ApiClient';
 
 	type PostSort = 'newest' | 'oldest' | 'score-high' | 'score-low' | 'recently-favourited';
+	type Modifier = '+' | '-' | '~';
 
 	type RandomProgress = {
 		version: 1;
@@ -21,6 +22,7 @@
 	type SelectedTag = {
 		name: string;
 		type: kurosearch.TagType;
+		modifier: Modifier;
 	};
 
 	const RANDOM_PROGRESS_KEY = 'kurosearch_favourites_random_progress_v1';
@@ -33,6 +35,8 @@
 	let tagSearchLoading = $state(false);
 	let tagSearchError = $state('');
 	let searchRequest = 0;
+
+	let pendingTag = $state<SelectedTag | null>(null);
 
 	let postSort = $state<PostSort>('newest');
 	let ratingFilter = $state('all');
@@ -94,19 +98,36 @@
 		return result;
 	}
 
-	function postHasSelectedTags(post: kurosearch.Post): boolean {
-		if (selectedFavouriteTags.length === 0) return true;
+	function postHasTag(post: kurosearch.Post, selected: SelectedTag): boolean {
 		if (!Array.isArray(post.tags)) return false;
 
-		return selectedFavouriteTags.every((selected) =>
-			post.tags.some(
-				(tag) =>
-					tag &&
-					tag.type === selected.type &&
-					typeof tag.name === 'string' &&
-					tag.name.toLowerCase() === selected.name.toLowerCase()
-			)
+		return post.tags.some(
+			(tag) =>
+				tag &&
+				tag.type === selected.type &&
+				typeof tag.name === 'string' &&
+				tag.name.toLowerCase() === selected.name.toLowerCase()
 		);
+	}
+
+	function postHasSelectedTags(post: kurosearch.Post): boolean {
+		const includes = selectedFavouriteTags.filter((tag) => tag.modifier === '+');
+		const excludes = selectedFavouriteTags.filter((tag) => tag.modifier === '-');
+		const optional = selectedFavouriteTags.filter((tag) => tag.modifier === '~');
+
+		// Every included tag must be present.
+		if (!includes.every((tag) => postHasTag(post, tag))) return false;
+
+		// A post containing any excluded tag is rejected.
+		if (excludes.some((tag) => postHasTag(post, tag))) return false;
+
+		// Optional tags only become a filter when at least two are selected.
+		// In that case, a post must contain at least one of them.
+		if (optional.length >= 2 && !optional.some((tag) => postHasTag(post, tag))) {
+			return false;
+		}
+
+		return true;
 	}
 
 	function resetVisibleCount() {
@@ -123,23 +144,51 @@
 		}
 	}
 
-	function addFavouriteTag(tag: { name: string; type: kurosearch.TagType }) {
-		const exists = selectedFavouriteTags.some(
+	function requestTagModifier(tag: { name: string; type: kurosearch.TagType }) {
+		const existing = selectedFavouriteTags.find(
 			(item) =>
 				item.type === tag.type &&
 				item.name.toLowerCase() === tag.name.toLowerCase()
 		);
 
-		if (exists) return;
-
-		selectedFavouriteTags = [...selectedFavouriteTags, {
+		pendingTag = {
 			name: tag.name,
-			type: tag.type
-		}];
+			type: tag.type,
+			modifier: existing?.modifier ?? '+'
+		};
 
 		tagSearchTerm = '';
 		tagSuggestions = [];
 		tagSearchError = '';
+	}
+
+	function applyTagModifier(modifier: Modifier) {
+		if (!pendingTag) return;
+
+		const tagToApply = {
+			name: pendingTag.name,
+			type: pendingTag.type,
+			modifier
+		};
+
+		const exists = selectedFavouriteTags.some(
+			(item) =>
+				item.type === tagToApply.type &&
+				item.name.toLowerCase() === tagToApply.name.toLowerCase()
+		);
+
+		if (exists) {
+			selectedFavouriteTags = selectedFavouriteTags.map((item) =>
+				item.type === tagToApply.type &&
+				item.name.toLowerCase() === tagToApply.name.toLowerCase()
+					? tagToApply
+					: item
+			);
+		} else {
+			selectedFavouriteTags = [...selectedFavouriteTags, tagToApply];
+		}
+
+		pendingTag = null;
 		resetRandomForFilterChange();
 	}
 
@@ -155,17 +204,32 @@
 		resetRandomForFilterChange();
 	}
 
-	function toggleFavouriteTag(tag: kurosearch.Tag) {
-		const exists = selectedFavouriteTags.some(
-			(item) =>
-				item.type === tag.type &&
-				item.name.toLowerCase() === tag.name.toLowerCase()
-		);
+	function getModifierLabel(modifier: Modifier): string {
+		switch (modifier) {
+			case '+':
+				return '+ Include';
+			case '-':
+				return '− Exclude';
+			case '~':
+				return '~ Optional';
+		}
+	}
 
-		if (exists) {
-			removeFavouriteTag({ name: tag.name, type: tag.type });
-		} else {
-			addFavouriteTag(tag);
+	function handleTagSearchKeydown(event: KeyboardEvent) {
+		if (event.key === 'Enter') {
+			event.preventDefault();
+
+			if (tagSuggestions.length > 0) {
+				const suggestion = tagSuggestions[0];
+				requestTagModifier({
+					name: suggestion.label,
+					type: suggestion.type
+				});
+			}
+		} else if (event.key === 'Escape') {
+			tagSearchTerm = '';
+			tagSuggestions = [];
+			pendingTag = null;
 		}
 	}
 
@@ -206,23 +270,6 @@
 			tagSearchError = 'Could not load suggestions. Try again.';
 		} finally {
 			if (request === searchRequest) tagSearchLoading = false;
-		}
-	}
-
-	function handleTagSearchKeydown(event: KeyboardEvent) {
-		if (event.key === 'Enter') {
-			event.preventDefault();
-
-			if (tagSuggestions.length > 0) {
-				const suggestion = tagSuggestions[0];
-				addFavouriteTag({
-					name: suggestion.label,
-					type: suggestion.type
-				});
-			}
-		} else if (event.key === 'Escape') {
-			tagSearchTerm = '';
-			tagSuggestions = [];
 		}
 	}
 
@@ -397,6 +444,7 @@
 
 	function resetFilters() {
 		selectedFavouriteTags = [];
+		pendingTag = null;
 		tagSearchTerm = '';
 		tagSuggestions = [];
 		expandedTagPostIds = [];
@@ -671,7 +719,7 @@
 									<button
 										type="button"
 										class="suggestion-button"
-										onclick={() => addFavouriteTag({
+										onclick={() => requestTagModifier({
 											name: suggestion.label,
 											type: suggestion.type
 										})}
@@ -704,28 +752,40 @@
 
 						<div class="tag-chips">
 							{#each selectedFavouriteTags as tag, index (`${tag.type}:${tag.name}:${index}`)}
-								<button
-									type="button"
-									class="tag-chip"
-									title={`Remove ${tag.name}`}
-									onclick={() => removeFavouriteTag(tag)}
-								>
-									{tag.name}
-									<span aria-hidden="true">×</span>
-								</button>
+								<div class="tag-chip">
+									<button
+										type="button"
+										class="tag-chip-main"
+										title={`Change modifier for ${tag.name}`}
+										onclick={() => requestTagModifier(tag)}
+									>
+										<span class="chip-modifier">{tag.modifier}</span>
+										<span>{tag.name}</span>
+									</button>
+									<button
+										type="button"
+										class="tag-chip-remove"
+										aria-label={`Remove ${tag.name}`}
+										title={`Remove ${tag.name}`}
+										onclick={() => removeFavouriteTag(tag)}
+									>
+										×
+									</button>
+								</div>
 							{/each}
 						</div>
-						<p class="search-hint">Posts must contain every selected tag.</p>
+
+						<p class="search-hint">
+							+ requires every included tag. − removes posts containing excluded tags.
+							~ requires at least one optional tag when two or more are selected.
+						</p>
 					</div>
 				{/if}
 
 				<div class="control-grid">
 					<label>
 						<span>Sort posts</span>
-						<select
-							bind:value={postSort}
-							onchange={resetVisibleCount}
-						>
+						<select bind:value={postSort} onchange={resetVisibleCount}>
 							<option value="newest">Newest first</option>
 							<option value="oldest">Oldest first</option>
 							<option value="score-high">Like score: highest first</option>
@@ -876,8 +936,8 @@
 													class="post-tag-button"
 													class:tag-active={active}
 													aria-pressed={active}
-													title={`${active ? 'Remove' : 'Add'} ${tag.name} ${active ? 'filter' : 'filter'}`}
-													onclick={() => toggleFavouriteTag(tag)}
+													title={`${active ? 'Change' : 'Add'} filter for ${tag.name}`}
+													onclick={() => requestTagModifier(tag)}
 												>
 													<SimpleTag {tag} {active} topLevel />
 												</button>
@@ -914,6 +974,66 @@
 			</div>
 		{/if}
 	</div>
+
+	{#if pendingTag}
+		<div class="modifier-overlay">
+			<button
+				type="button"
+				class="modifier-backdrop"
+				aria-label="Close tag modifier popup"
+				onclick={() => (pendingTag = null)}
+			></button>
+
+			<section class="modifier-dialog" role="dialog" aria-modal="true" aria-labelledby="modifier-title">
+				<div class="modifier-heading">
+					<div>
+						<p class="eyebrow">TAG FILTER</p>
+						<h3 id="modifier-title">{pendingTag.name}</h3>
+					</div>
+					<button
+						type="button"
+						class="modifier-close"
+						aria-label="Close"
+						onclick={() => (pendingTag = null)}
+					>
+						×
+					</button>
+				</div>
+
+				<p class="modifier-description">How should this tag affect your favourites?</p>
+
+				<div class="modifier-options">
+					<button type="button" class="modifier-option include" onclick={() => applyTagModifier('+')}>
+						<span class="modifier-symbol">+</span>
+						<span>
+							<strong>Include</strong>
+							<small>Every included tag must be present.</small>
+						</span>
+					</button>
+
+					<button type="button" class="modifier-option exclude" onclick={() => applyTagModifier('-')}>
+						<span class="modifier-symbol">−</span>
+						<span>
+							<strong>Exclude</strong>
+							<small>Remove posts containing this tag.</small>
+						</span>
+					</button>
+
+					<button type="button" class="modifier-option optional" onclick={() => applyTagModifier('~')}>
+						<span class="modifier-symbol">~</span>
+						<span>
+							<strong>Optional</strong>
+							<small>With 2+ optional tags, at least one must match.</small>
+						</span>
+					</button>
+				</div>
+
+				<button type="button" class="modifier-cancel" onclick={() => (pendingTag = null)}>
+					Cancel
+				</button>
+			</section>
+		</div>
+	{/if}
 
 	{#if fullscreenOpen && displayedPosts.length > 0}
 		<FullscreenPost
@@ -1125,6 +1245,7 @@
 		margin: 0;
 		font-size: var(--text-size-small);
 		opacity: 0.7;
+		line-height: 1.5;
 	}
 
 	.search-error {
@@ -1154,20 +1275,41 @@
 
 	.tag-chip {
 		display: inline-flex;
-		align-items: center;
-		gap: 0.5rem;
+		align-items: stretch;
 		min-height: 36px;
-		padding: 0.4rem 0.65rem;
 		border: 1px solid var(--text-highlight);
 		border-radius: 999px;
 		background: var(--background-2);
+		overflow: hidden;
+	}
+
+	.tag-chip-main,
+	.tag-chip-remove {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.4rem;
+		padding: 0.4rem 0.65rem;
+		border: 0;
+		background: transparent;
 		color: var(--text);
 		font: inherit;
 		font-size: var(--text-size-small);
 		cursor: pointer;
 	}
 
-	.tag-chip span {
+	.tag-chip-main:hover,
+	.tag-chip-remove:hover {
+		background: var(--background-1);
+	}
+
+	.chip-modifier {
+		font-weight: 800;
+	}
+
+	.tag-chip-remove {
+		padding-right: 0.7rem;
+		padding-left: 0.35rem;
 		font-size: 1.1rem;
 		opacity: 0.7;
 	}
@@ -1386,6 +1528,143 @@
 		opacity: 0.65;
 	}
 
+	/* Tag modifier popup */
+
+	.modifier-overlay {
+		position: fixed;
+		z-index: 1000;
+		inset: 0;
+		display: grid;
+		place-items: center;
+		padding: 1rem;
+	}
+
+	.modifier-backdrop {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		border: 0;
+		background: rgb(0 0 0 / 65%);
+		cursor: default;
+	}
+
+	.modifier-dialog {
+		position: relative;
+		z-index: 1;
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+		width: min(100%, 420px);
+		padding: 1.2rem;
+		border: 1px solid var(--background-2);
+		border-radius: var(--border-radius-large);
+		background: var(--background-1);
+		color: var(--text);
+		box-shadow: 0 12px 40px rgb(0 0 0 / 30%);
+	}
+
+	.modifier-heading {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 1rem;
+	}
+
+	.modifier-heading h3 {
+		margin: 0;
+		overflow-wrap: anywhere;
+		font-size: 1.15rem;
+	}
+
+	.modifier-close {
+		display: grid;
+		place-items: center;
+		flex: 0 0 auto;
+		width: 36px;
+		height: 36px;
+		border: 1px solid var(--background-2);
+		border-radius: 50%;
+		background: var(--background-2);
+		color: var(--text);
+		font: inherit;
+		font-size: 1.3rem;
+		cursor: pointer;
+	}
+
+	.modifier-description {
+		margin: 0;
+		font-size: var(--text-size-small);
+		opacity: 0.75;
+	}
+
+	.modifier-options {
+		display: flex;
+		flex-direction: column;
+		gap: 0.55rem;
+	}
+
+	.modifier-option {
+		display: flex;
+		align-items: center;
+		gap: 0.85rem;
+		width: 100%;
+		min-height: 68px;
+		padding: 0.75rem;
+		border: 1px solid var(--background-2);
+		border-radius: var(--border-radius-small);
+		background: var(--background-2);
+		color: var(--text);
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.modifier-option:hover,
+	.modifier-option:focus-visible {
+		border-color: var(--text-highlight);
+		outline: none;
+	}
+
+	.modifier-symbol {
+		display: grid;
+		place-items: center;
+		flex: 0 0 38px;
+		height: 38px;
+		border-radius: 50%;
+		background: var(--background-1);
+		font-size: 1.3rem;
+		font-weight: 800;
+	}
+
+	.modifier-option > span:last-child {
+		display: flex;
+		flex-direction: column;
+		gap: 0.2rem;
+		min-width: 0;
+	}
+
+	.modifier-option strong {
+		font-size: 0.95rem;
+	}
+
+	.modifier-option small {
+		font-size: var(--text-size-small);
+		line-height: 1.4;
+		opacity: 0.7;
+	}
+
+	.modifier-cancel {
+		min-height: 42px;
+		padding: 0.6rem;
+		border: 1px solid var(--background-2);
+		border-radius: var(--border-radius-small);
+		background: transparent;
+		color: var(--text);
+		font: inherit;
+		cursor: pointer;
+	}
+
 	@media (max-width: 480px) {
 		.control-grid {
 			grid-template-columns: 1fr 1fr;
@@ -1393,6 +1672,10 @@
 
 		.panel {
 			padding: 0.85rem;
+		}
+
+		.modifier-dialog {
+			padding: 1rem;
 		}
 	}
 </style>
