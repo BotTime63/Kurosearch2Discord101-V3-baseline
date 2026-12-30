@@ -5,7 +5,10 @@
 	import FullscreenPost from '../post-fullscreen/FullscreenPost.svelte';
 	import MosaicPost from '../post/MosaicPost.svelte';
 	import SingleColumnPost from '../post/SingleColumnPost.svelte';
-	import { keybindResultsNext, keybindResultsPrev } from '#lib/logic/keybinds/keyboard-utils';
+	import {
+		keybindResultsNext,
+		keybindResultsPrev
+	} from '#lib/logic/keybinds/keyboard-utils';
 	import { clamp } from '#lib/logic/math';
 	import { resultColumns, results } from '#lib/store';
 	import { pushState } from '$app/navigation';
@@ -13,6 +16,10 @@
 		isPostSeen,
 		shouldHidePost
 	} from '#lib/store/post-tracking.svelte';
+	import {
+		loadPersonalViewedPosts,
+		markPostPersonallyViewed
+	} from '#lib/store/personal-viewed-posts.svelte';
 
 	interface Props {
 		onsortfilterupdate?: () => void;
@@ -24,6 +31,65 @@
 	let focusIndex = $state<number | undefined>(undefined);
 	let fullscreenIndex = $state<undefined | number>(undefined);
 	let fullscreenCurrentTime = $state<undefined | number>(undefined);
+
+	// Mark a post as personally viewed after 40% is visible
+	// continuously for at least 500 milliseconds.
+	function observePersonalView(
+		element: HTMLElement,
+		postId: string | number
+	) {
+		loadPersonalViewedPosts();
+
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let alreadyMarked = false;
+
+		const clearViewTimer = () => {
+			if (timer !== undefined) {
+				clearTimeout(timer);
+				timer = undefined;
+			}
+		};
+
+		if (typeof IntersectionObserver === 'undefined') {
+			return {
+				destroy() {
+					clearViewTimer();
+				}
+			};
+		}
+
+		const observer = new IntersectionObserver(
+			(entries) => {
+				for (const entry of entries) {
+					if (alreadyMarked) continue;
+
+					if (entry.isIntersecting && entry.intersectionRatio >= 0.4) {
+						if (timer === undefined) {
+							timer = setTimeout(() => {
+								alreadyMarked = true;
+								markPostPersonallyViewed(postId);
+								observer.disconnect();
+							}, 500);
+						}
+					} else {
+						clearViewTimer();
+					}
+				}
+			},
+			{
+				threshold: [0, 0.4, 1]
+			}
+		);
+
+		observer.observe(element);
+
+		return {
+			destroy() {
+				clearViewTimer();
+				observer.disconnect();
+			}
+		};
+	}
 
 	// Keep the original post indexes. Filtering must never change the
 	// indexes used by fullscreen or the underlying search results.
@@ -117,8 +183,6 @@
 
 		if (visibleIndices.length === 0) return;
 
-		// If the currently focused post became hidden, move to the
-		// nearest visible post instead.
 		let targetIndex = index;
 
 		if (!visibleIndices.includes(targetIndex)) {
@@ -170,7 +234,7 @@
 {#if resultColumns.value === 1}
 	<ul class="single-column">
 		{#each results.value.posts as post, index (post.id)}
-			<li>
+			<li use:observePersonalView={post.id}>
 				<SingleColumnPost
 					{post}
 					hidden={shouldHidePost(post.id)}
@@ -183,12 +247,14 @@
 {:else}
 	<ul class="multi-column" style="--nr-columns: {resultColumns.value};">
 		{#each results.value.posts as post, index (post.id)}
-			<MosaicPost
-				{post}
-				hidden={shouldHidePost(post.id)}
-				seen={isPostSeen(post.id)}
-				onclick={() => onfullscreen(index)}
-			/>
+			<li class="mosaic-observer" use:observePersonalView={post.id}>
+				<MosaicPost
+					{post}
+					hidden={shouldHidePost(post.id)}
+					seen={isPostSeen(post.id)}
+					onclick={() => onfullscreen(index)}
+				/>
+			</li>
 		{/each}
 	</ul>
 {/if}
@@ -221,5 +287,10 @@
 		gap: var(--small-gap);
 		grid-template-columns: repeat(var(--nr-columns), 1fr);
 		grid-auto-rows: calc(min(var(--body-width), 100vw) / 5 / var(--nr-columns));
+	}
+
+	.mosaic-observer {
+		min-width: 0;
+		min-height: 0;
 	}
 </style>
