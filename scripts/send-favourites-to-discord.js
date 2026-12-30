@@ -1,4 +1,4 @@
-
+```javascript
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -13,6 +13,8 @@ const simulateFailureAfterMetadata =
 const dataDirectory = path.join(process.cwd(), 'data');
 const dataFile = path.join(dataDirectory, 'favourites.json');
 const statusFile = path.join(dataDirectory, 'discord-status.json');
+const seenFile = path.join(dataDirectory, 'seen.json');
+const sentFile = path.join(dataDirectory, 'sent.json');
 
 const discordUrl =
 	`https://discord.com/api/v10/channels/${channelId}/messages`;
@@ -73,6 +75,41 @@ let status = loadStatus();
 
 if (typeof status.previous_post_completed !== 'boolean') {
 	status.previous_post_completed = false;
+}
+
+function loadTracking(file) {
+	if (!fs.existsSync(file)) {
+		return new Set();
+	}
+
+	const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+
+	if (!Array.isArray(data)) {
+		fail(`${path.basename(file)} must contain a JSON array.`);
+	}
+
+	return new Set(data.map((id) => String(id)));
+}
+
+const seenIds = loadTracking(seenFile);
+const sentIds = loadTracking(sentFile);
+
+function saveTracking(file, ids) {
+	fs.writeFileSync(
+		file,
+		JSON.stringify([...ids], null, 2) + '\n',
+		'utf8'
+	);
+}
+
+function markSeen(postId) {
+	seenIds.add(String(postId));
+	saveTracking(seenFile, seenIds);
+}
+
+function markSent(postId) {
+	sentIds.add(String(postId));
+	saveTracking(sentFile, sentIds);
 }
 
 function saveFavourites(favourites) {
@@ -314,7 +351,9 @@ function commitQueueChanges() {
 	execFileSync('git', [
 		'add',
 		'data/favourites.json',
-		'data/discord-status.json'
+		'data/discord-status.json',
+		'data/seen.json',
+		'data/sent.json'
 	]);
 
 	const changes = spawnSync('git', [
@@ -324,7 +363,7 @@ function commitQueueChanges() {
 	]);
 
 	if (changes.status === 0) {
-		console.log('No queue or status changes to commit.');
+		console.log('No queue, status, or tracking changes to commit.');
 		return;
 	}
 
@@ -335,12 +374,12 @@ function commitQueueChanges() {
 	execFileSync('git', [
 		'commit',
 		'-m',
-		'Update Discord delivery status and queue'
+		'Update Discord delivery status and tracking'
 	]);
 
 	execFileSync('git', ['push', 'origin', 'HEAD:main']);
 
-	console.log('Updated Discord status and queue on GitHub.');
+	console.log('Updated Discord status, queue, and tracking on GitHub.');
 }
 
 async function main() {
@@ -394,6 +433,9 @@ async function main() {
 			}
 
 			console.log(`Preparing Kurosearch post ${post.id}...`);
+
+			// Seen means the sender has started processing this post.
+			markSeen(post.id);
 
 			const artworkUrl = getArtworkUrl(post);
 			const message = makePostMessage(post, artworkUrl);
@@ -455,7 +497,9 @@ async function main() {
 				console.log(`Links sent for post ${post.id}.`);
 			}
 
-			// All messages succeeded. Remove the favourite.
+			// All messages succeeded. Mark Sent before removing the favourite.
+			markSent(post.id);
+
 			favourites.shift();
 
 			completedCount++;
@@ -500,6 +544,10 @@ async function main() {
 
 		throw error;
 	} finally {
+		// Save tracking even if sending fails partway through.
+		saveTracking(seenFile, seenIds);
+		saveTracking(sentFile, sentIds);
+
 		commitQueueChanges();
 	}
 }
@@ -508,3 +556,4 @@ main().catch((error) => {
 	console.error(error);
 	process.exitCode = 1;
 });
+```
