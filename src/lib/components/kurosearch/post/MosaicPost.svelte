@@ -1,3 +1,4 @@
+
 <script lang="ts">
 	import { formatCount } from '#lib/logic/format-count';
 	import { getPostId } from '#lib/logic/id-utils';
@@ -11,9 +12,16 @@
 	interface Props {
 		post: kurosearch.Post;
 		onclick?: () => void;
+		hidden?: boolean;
+		seen?: boolean;
 	}
 
-	let { post, onclick }: Props = $props();
+	let {
+		post,
+		onclick,
+		hidden = false,
+		seen = false
+	}: Props = $props();
 
 	let ratio = $derived(calculateAspectRatio(post.width, post.height));
 	let rows = $derived(
@@ -40,11 +48,20 @@
 	{onkeydown}
 	class:open
 	tabindex="0"
+	{hidden}
 >
 	<img src={previewSrc} alt="post" class="post-media" tabindex="-1" loading="lazy" />
+
+	{#if seen}
+		<span class="tracking-marker" title="Seen by Discord sender" aria-label="Seen by Discord sender">
+			👁️
+		</span>
+	{/if}
+
 	{#if post.type !== 'image'}
 		<span class="type">{post.type === 'video' ? '▶' : 'GIF'}</span>
 	{/if}
+
 	<span class="score">{formatCount(post.score)}</span>
 </div>
 
@@ -62,12 +79,31 @@
 	}
 
 	.post {
+		position: relative;
 		display: grid;
 		grid-template-columns: auto 1fr auto;
 		grid-template-rows: auto 1fr auto;
 		justify-content: space-between;
 		background-color: var(--background-1);
 		border-radius: 5px;
+	}
+
+	.post[hidden] {
+		display: none !important;
+	}
+
+	.tracking-marker {
+		position: absolute;
+		top: 6px;
+		right: 6px;
+		z-index: 2;
+		padding: 4px 7px;
+		border-radius: var(--border-radius-small);
+		background: rgb(0 0 0 / 75%);
+		color: white;
+		font-size: 13px;
+		line-height: 1.2;
+		pointer-events: none;
 	}
 
 	.score {
