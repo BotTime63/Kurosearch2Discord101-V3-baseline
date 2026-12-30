@@ -17,12 +17,16 @@
 		post: kurosearch.Post;
 		onfullscreen: (currentTime?: number) => void;
 		hideTagsTab?: boolean;
+		hidden?: boolean;
+		seen?: boolean;
 	}
 
 	let {
 		post,
 		onfullscreen,
-		hideTagsTab = false
+		hideTagsTab = false,
+		hidden = false,
+		seen = false
 	}: Props = $props();
 
 	const keybinds = (event: KeyboardEvent) => {
@@ -65,13 +69,26 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<article id={getPostId(post.id)} onkeydown={keybinds} class="mixin-primary" tabindex="-1">
+<article
+	id={getPostId(post.id)}
+	onkeydown={keybinds}
+	class="mixin-primary"
+	tabindex="-1"
+	{hidden}
+>
+	{#if seen}
+		<span class="tracking-marker" title="Seen by Discord sender" aria-label="Seen by Discord sender">
+			👁️
+		</span>
+	{/if}
+
 	<SingleColumnMedia {post} {onfullscreen} />
 	<PostDetailsTab {post} {hideTagsTab} />
 </article>
 
 <style>
 	article {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		gap: var(--small-gap);
@@ -82,6 +99,24 @@
 		> :global(:not(figure)) {
 			padding-inline: var(--small-gap);
 		}
+	}
+
+	article[hidden] {
+		display: none !important;
+	}
+
+	.tracking-marker {
+		position: absolute;
+		top: 8px;
+		right: 8px;
+		z-index: 5;
+		padding: 4px 7px;
+		border-radius: var(--border-radius-small);
+		background: rgb(0 0 0 / 75%);
+		color: white;
+		font-size: 14px;
+		line-height: 1.2;
+		pointer-events: none;
 	}
 
 	@container (min-width: 800px) {
