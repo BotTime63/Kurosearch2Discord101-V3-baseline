@@ -16,6 +16,9 @@
 		isPostSeen,
 		shouldHidePost
 	} from '#lib/store/post-tracking.svelte';
+	import {
+		shouldHidePersonallyViewed
+	} from '#lib/store/personal-viewed-posts.svelte';
 
 	interface Props {
 		onsortfilterupdate?: () => void;
@@ -28,11 +31,15 @@
 	let fullscreenIndex = $state<undefined | number>(undefined);
 	let fullscreenCurrentTime = $state<undefined | number>(undefined);
 
+	// Combine Discord tracking and personal viewing filters.
+	const isPostHidden = (postId: string | number) =>
+		shouldHidePost(postId) || shouldHidePersonallyViewed(postId);
+
 	// Keep original indexes for fullscreen and keyboard navigation.
 	const getVisiblePostIndices = () =>
 		results.value.posts
 			.map((post, index) => ({ post, index }))
-			.filter(({ post }) => !shouldHidePost(post.id))
+			.filter(({ post }) => !isPostHidden(post.id))
 			.map(({ index }) => index);
 
 	const exitFullscreen = async (index: number) => {
@@ -173,7 +180,7 @@
 			<li>
 				<SingleColumnPost
 					{post}
-					hidden={shouldHidePost(post.id)}
+					hidden={isPostHidden(post.id)}
 					seen={isPostSeen(post.id)}
 					onfullscreen={(currentTime) => onfullscreen(index, currentTime)}
 				/>
@@ -185,7 +192,7 @@
 		{#each results.value.posts as post, index (post.id)}
 			<MosaicPost
 				{post}
-				hidden={shouldHidePost(post.id)}
+				hidden={isPostHidden(post.id)}
 				seen={isPostSeen(post.id)}
 				onclick={() => onfullscreen(index)}
 			/>
