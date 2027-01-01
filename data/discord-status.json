@@ -1,6 +1,6 @@
 {
   "status": "success",
-  "queue_count": 0,
+  "queue_count": 1,
   "last_attempt_at": "2027-01-01T01:14:41.660Z",
   "last_success_at": "2026-12-31T17:44:04.986Z",
   "last_message": "No favourites waiting to be sent.",
